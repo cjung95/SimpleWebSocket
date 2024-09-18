@@ -1,7 +1,11 @@
-﻿using Jung.SimpleWebSocket.Contracts;
+﻿// This file is part of the Jung SimpleWebSocket project.
+// The project is licensed under the MIT license.
+
+using Jung.SimpleWebSocket.Contracts;
+using Jung.SimpleWebSocket.Exceptions;
+using Jung.SimpleWebSocket.Wrappers;
 using Microsoft.Extensions.Logging;
 using System.Net;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 
@@ -11,10 +15,7 @@ namespace Jung.SimpleWebSocket
     /// Initializes a new instance of the <see cref="SimpleWebSocketServer"/> class that listens
     /// for incoming connection attempts on the specified local IP address and port number.
     /// </summary>
-    /// <param name="localIpAddress">A local ip address</param>
-    /// <param name="port">A port on which to listen for incoming connection attempts</param>
-    /// <param name="logger">A logger to write internal log messages</param>
-    public class SimpleWebSocketServer(IPAddress localIpAddress, int port, ILogger? logger = null) : IWebSocketServer, IDisposable
+    public class SimpleWebSocketServer : IWebSocketServer, IDisposable
     {
         /// <inheritdoc/>
         public event Action<string>? MessageReceived;
@@ -26,40 +27,67 @@ namespace Jung.SimpleWebSocket
         public event Action<object?>? ClientConnected;
 
         /// <inheritdoc/>
-        public IPAddress LocalIpAddress { get; } = localIpAddress;
+        public IPAddress LocalIpAddress { get; }
         /// <inheritdoc/>
-        public int Port { get; } = port;
+        public int Port { get; }
 
         private CancellationTokenSource _cancellationTokenSource = new();
-        private TcpListener? _server;
-        private WebSocket? _webSocket;
-        private readonly ILogger? _logger = logger;
+        private ITcpListener? _server;
+        private IWebSocket? _webSocket;
+        private readonly ILogger? _logger;
+
+        /// <param name="localIpAddress">A local ip address</param>
+        /// <param name="port">A port on which to listen for incoming connection attempts</param>
+        /// <param name="logger">A logger to write internal log messages</param>
+        public SimpleWebSocketServer(IPAddress localIpAddress, int port, ILogger? logger = null)
+        {
+            LocalIpAddress = localIpAddress;
+            Port = port;
+            _logger = logger;
+        }
+
+        /// <summary>
+        /// Constructor for dependency injection (used in tests)
+        /// </summary>
+        /// <param name="localIpAddress">A local ip address</param>
+        /// <param name="port">A port on which to listen for incoming connection attempts</param>
+        /// <param name="tcpListener">A wrapped tcp listener</param>
+        /// <param name="logger">>A logger to write internal log messages</param>
+        internal SimpleWebSocketServer(IPAddress localIpAddress, int port, ITcpListener tcpListener, ILogger? logger = null)
+        {
+            LocalIpAddress = localIpAddress;
+            Port = port;
+            _server = tcpListener;
+            _logger = logger;
+        }
 
         /// <inheritdoc/>
-        public async Task StartAsync(CancellationToken cancellation)
+        public void Start(CancellationToken cancellation)
         {
             _cancellationTokenSource = new CancellationTokenSource();
             var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _cancellationTokenSource.Token);
 
-            _server = new TcpListener(LocalIpAddress, Port);
+            _server ??= new TcpListenerWrapper(LocalIpAddress, Port);
             _server.Start();
-
-            LogInternal($"Server started at {LocalIpAddress}:{Port}");
-            while (!linkedTokenSource.IsCancellationRequested)
+            _ = Task.Run(async delegate
             {
-                try
+                LogInternal($"Server started at {LocalIpAddress}:{Port}");
+                while (!linkedTokenSource.IsCancellationRequested)
                 {
-                    // Accept the client
-                    var client = await _server.AcceptTcpClientAsync(linkedTokenSource.Token);
+                    try
+                    {
+                        // Accept the client
+                        var client = await _server.AcceptTcpClientAsync(linkedTokenSource.Token);
 
-                    LogInternal("Client connected", $"Client connected from {client.Client.RemoteEndPoint}");
-                    await HandleClientAsync(client, linkedTokenSource.Token);
+                        LogInternal("Client connected", $"Client connected from {client.RemoteEndPoint}");
+                        await HandleClientAsync(client, linkedTokenSource.Token);
+                    }
+                    catch (Exception exception)
+                    {
+                        _logger?.LogError(exception, "Error accepting _client");
+                    }
                 }
-                catch (Exception exception)
-                {
-                    _logger?.LogError(exception, "Error accepting _client");
-                }
-            }
+            }, linkedTokenSource.Token);
         }
 
         /// <inheritdoc/>
@@ -81,13 +109,14 @@ namespace Jung.SimpleWebSocket
             }
         }
 
-        private async Task HandleClientAsync(TcpClient client, CancellationToken cancellationToken)
+        private async Task HandleClientAsync(ITcpClient client, CancellationToken cancellationToken)
         {
             // Upgrade the connection to a WebSocket
             using var stream = client.GetStream();
             var socketWrapper = new SocketWrapper(stream);
             var request = await socketWrapper.AwaitContextAsync(cancellationToken);
-            _webSocket = await socketWrapper.AcceptWebSocketAsync(request, cancellationToken);
+            await socketWrapper.AcceptWebSocketAsync(request, cancellationToken);
+            _webSocket = socketWrapper.CreateWebSocket(true);
 
             _ = Task.Run(() => ClientConnected?.Invoke(null), cancellationToken);
 
@@ -96,7 +125,7 @@ namespace Jung.SimpleWebSocket
             await ProcessWebSocketMessagesAsync(_webSocket, cancellationToken);
         }
 
-        private async Task ProcessWebSocketMessagesAsync(WebSocket ws, CancellationToken cancellationToken)
+        private async Task ProcessWebSocketMessagesAsync(IWebSocket ws, CancellationToken cancellationToken)
         {
             var buffer = new byte[1024 * 4]; // Buffer for incoming data
             while (ws.State == WebSocketState.Open)
@@ -119,7 +148,7 @@ namespace Jung.SimpleWebSocket
                 }
                 else if (result.MessageType == WebSocketMessageType.Close)
                 {
-                    LogInternal("WebSocket closed by client");
+                    LogInternal("WebSocket closed by _client");
                     _ = Task.Run(() => ClientDisconnected?.Invoke(null), cancellationToken);
                     await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None);
                     break;

@@ -1,11 +1,14 @@
-﻿using System.Net;
+﻿// This file is part of the Jung SimpleWebSocket project.
+// The project is licensed under the MIT license.
+
+using System.Net;
 
 namespace Jung.SimpleWebSocket.Contracts;
 
 /// <summary>
 /// Represents a WebSocket server.
 /// </summary>
-public interface IWebSocketServer
+public interface IWebSocketServer : IDisposable
 {
     /// <summary>
     /// Gets the local ip address of the WebSocket server.
@@ -46,9 +49,9 @@ public interface IWebSocketServer
     Task SendMessageAsync(string message, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Starts the WebSocket server asynchronously.
+    /// Starts the WebSocket server.
     /// </summary>
     /// <param name="cancellation">The cancellation token.</param>
     /// <returns>A task representing the asynchronous operation.</returns>
-    Task StartAsync(CancellationToken cancellation);
+    void Start(CancellationToken cancellation);
 }
