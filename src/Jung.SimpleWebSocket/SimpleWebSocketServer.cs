@@ -33,7 +33,11 @@ namespace Jung.SimpleWebSocket
         public IPAddress LocalIpAddress { get; }
 
         /// <inheritdoc/>
-        public int Port { get; }
+        /// <remarks>
+        /// If port 0 was requested, this is the port chosen by the operating system once the server is started.
+        /// A restarted server reuses that port.
+        /// </remarks>
+        public int Port { get; private set; }
 
         /// <summary>
         /// The logger to write internal log messages.
@@ -220,6 +224,11 @@ namespace Jung.SimpleWebSocket
 
             _tcpListener ??= new TcpListenerWrapper(LocalIpAddress, Port);
             _tcpListener.Start();
+            if (_tcpListener.LocalPort != 0)
+            {
+                // read back the bound port, which is relevant if port 0 was requested
+                Port = _tcpListener.LocalPort;
+            }
             _ = Task.Run(async delegate
             {
                 _logger?.LogInformation("Server started at {LocalIpAddress}:{Port}", LocalIpAddress, Port);

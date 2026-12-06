@@ -10,6 +10,10 @@ namespace Jung.SimpleWebSocket.Wrappers
     internal class TcpListenerWrapper(IPAddress localIpAddress, int port) : TcpListener(localIpAddress, port), ITcpListener
     {
         public bool IsListening => Active;
+
+        /// <inheritdoc/>
+        public int LocalPort => ((IPEndPoint)LocalEndpoint).Port;
+
         public new async Task<TcpClientWrapper> AcceptTcpClientAsync(CancellationToken cancellationToken)
         {
             var tcpClient = await WaitAndWrap(AcceptSocketAsync(cancellationToken)).ConfigureAwait(false);

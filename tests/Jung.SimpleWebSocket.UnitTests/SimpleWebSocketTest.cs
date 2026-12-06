@@ -1,4 +1,4 @@
-// This file is part of the Jung SimpleWebSocket project.
+﻿// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Exceptions;
@@ -46,7 +46,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010,
+                Port = 0,
             };
 
             var connectedClient1 = new WebSocketServerClient();
@@ -74,13 +74,31 @@ namespace Jung.SimpleWebSocket.UnitTests
         }
 
         [Test]
+        public void Start_PortZero_ShouldExposeBoundPort()
+        {
+            // Arrange
+            var serverOptions = new SimpleWebSocketServerOptions
+            {
+                LocalIpAddress = IPAddress.Loopback,
+                Port = 0,
+            };
+            using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
+
+            // Act
+            server.Start();
+
+            // Assert
+            Assert.That(server.Port, Is.GreaterThan(0));
+        }
+
+        [Test]
         public void ChangeClientId_UserIdDuplicated_ShouldThrowException()
         {
             // Arrange
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010,
+                Port = 0,
             };
 
             var connectedClient1 = new WebSocketServerClient();
@@ -105,7 +123,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010,
+                Port = 0,
             };
 
             using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
@@ -122,17 +140,20 @@ namespace Jung.SimpleWebSocket.UnitTests
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010,
+                Port = 0,
             };
 
             var clientOptions = new SimpleWebSocketClientOptions
             {
                 IPAddress = IPAddress.Loopback,
-                Port = 8010,
                 RequestPath = "/"
             };
 
             using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
+            // Start the server first: it is bound to a free port (port 0), which the client then connects to.
+            // No client can connect before the handlers below are registered, because the client does not exist yet.
+            server.Start();
+            clientOptions.Port = server.Port;
             using var client = new SimpleWebSocketClient(clientOptions, logger: _clientLoggerMockHelper.Logger);
 
 
@@ -191,7 +212,6 @@ namespace Jung.SimpleWebSocket.UnitTests
             };
 
             // Act
-            server.Start();
             await client.ConnectAsync();
             WaitForManualResetEventOrThrow(connectResetEvent);
 
@@ -240,17 +260,20 @@ namespace Jung.SimpleWebSocket.UnitTests
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010
+                Port = 0
             };
 
             var clientOptions = new SimpleWebSocketClientOptions
             {
                 IPAddress = IPAddress.Loopback,
-                Port = 8010,
                 RequestPath = "/"
             };
 
             using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
+            // Start the server first: it is bound to a free port (port 0), which the client then connects to.
+            // No client can connect before the handlers below are registered, because the client does not exist yet.
+            server.Start();
+            clientOptions.Port = server.Port;
             using var client = new SimpleWebSocketClient(clientOptions, logger: _clientLoggerMockHelper.Logger);
 
 
@@ -288,7 +311,6 @@ namespace Jung.SimpleWebSocket.UnitTests
             };
 
             // Act
-            server.Start();
             await client.ConnectAsync();
 
             WaitForManualResetEventOrThrow(connectResetEvent);
@@ -317,13 +339,12 @@ namespace Jung.SimpleWebSocket.UnitTests
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010
+                Port = 0
             };
 
             var clientOptions = new SimpleWebSocketClientOptions
             {
                 IPAddress = IPAddress.Loopback,
-                Port = 8010,
                 RequestPath = "/"
             };
 
@@ -362,6 +383,7 @@ namespace Jung.SimpleWebSocket.UnitTests
 
             // Act
             server.Start(CancellationToken.None);
+            clientOptions.Port = server.Port;
 
             for (int i = 0; i < clientsCount; i++)
             {
@@ -406,17 +428,20 @@ namespace Jung.SimpleWebSocket.UnitTests
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010
+                Port = 0
             };
 
             var clientOptions = new SimpleWebSocketClientOptions
             {
-                IPAddress = IPAddress.Loopback,
-                Port = 8010
+                IPAddress = IPAddress.Loopback
             };
 
             // Create server and client instances
             using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
+            // Learn the port the operating system assigns. The restarted server reuses it in every iteration.
+            server.Start();
+            clientOptions.Port = server.Port;
+            await server.ShutdownServerAsync();
             using var client = new SimpleWebSocketClient(clientOptions, logger: _clientLoggerMockHelper.Logger);
 
             // Variables and reset events

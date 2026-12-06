@@ -1,4 +1,4 @@
-using Jung.SimpleWebSocket.Contracts;
+﻿using Jung.SimpleWebSocket.Contracts;
 using System.Net;
 
 namespace Jung.SimpleWebSocket.Models
@@ -40,6 +40,8 @@ namespace Jung.SimpleWebSocket.Models
         /// <item><description>Check firewall rules to ensure the port is accessible</description></item>
         /// <item><description>Consider using ports above 1024 to avoid requiring elevated privileges</description></item>
         /// </list>
+        /// 
+        /// Use 0 to let the operating system pick a free port. The chosen port is available via <see cref="SimpleWebSocketServer.Port"/> once the server is started.
         /// 
         /// Default: 8080 - A common alternative HTTP port that typically doesn't require admin privileges.
         /// </summary>
