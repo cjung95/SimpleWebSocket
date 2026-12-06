@@ -75,7 +75,7 @@ Problem: [WebSocketUpgradeHandler.AwaitContextAsync](src/Jung.SimpleWebSocket/Wr
 
 ---
 
-## [ ] Session 3: Handshake validation and parsing fixes. Size: medium
+## [x] Session 3: Handshake validation and parsing fixes. Size: medium
 
 **Start prompt:** "Execute Session 3 of docs/production-readiness-plan.md."
 

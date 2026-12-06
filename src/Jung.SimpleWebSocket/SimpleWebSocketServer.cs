@@ -381,7 +381,7 @@ namespace Jung.SimpleWebSocket
                 if (eventArgs.AcceptRequest)
                 {
                     // Accept the WebSocket connection
-                    await flow.AcceptWebSocketAsync().ConfigureAwait(false);
+                    await flow.AcceptWebSocketAsync(eventArgs.SubProtocol).ConfigureAwait(false);
 
                     if (flow.TryAddClientToActiveUserList())
                     {

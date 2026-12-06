@@ -21,6 +21,20 @@ public record ClientUpgradeRequestReceivedArgs(WebSocketServerClient Client, Web
     public bool AcceptRequest { get; set; } = true;
 
     /// <summary>
+    /// Gets the subprotocols the client offered in its <c>Sec-WebSocket-Protocol</c> header, in the order of the client's preference.
+    /// The list is empty if the client offered none.
+    /// </summary>
+    public IReadOnlyList<string> RequestedSubProtocols => WebContext.GetAllHeaderValues("Sec-WebSocket-Protocol")
+        .Where(protocol => protocol.Length > 0)
+        .ToList();
+
+    /// <summary>
+    /// Gets or sets the subprotocol the server selects for the connection. It must be one of <see cref="RequestedSubProtocols"/>.
+    /// If it is <c>null</c> (the default), no subprotocol is selected and no <c>Sec-WebSocket-Protocol</c> header is sent.
+    /// </summary>
+    public string? SubProtocol { get; set; }
+
+    /// <summary>
     /// The context that is being use to response to the client.
     /// </summary>
     public WebContext ResponseContext { get => _responseContext ??= new WebContext(); }

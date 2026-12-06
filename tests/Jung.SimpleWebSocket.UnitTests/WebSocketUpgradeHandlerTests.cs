@@ -332,5 +332,259 @@ namespace Jung.SimpleWebSocket.UnitTests
                 Assert.That(context.BodyContent, Is.EqualTo(body));
             });
         }
+
+        private const string ValidKey = "x3JJHMbDL1EzLkh9GBhXDw==";
+
+        private static WebContext UpgradeRequest(
+            string requestLine = "GET /chat HTTP/1.1",
+            string connection = "Connection: Upgrade",
+            string upgrade = "Upgrade: websocket",
+            string version = "Sec-WebSocket-Version: 13",
+            string key = "Sec-WebSocket-Key: " + ValidKey,
+            string extra = "") =>
+            new(string.Join("\r\n", new[] { requestLine, "Host: localhost", connection, upgrade, version, key, extra }
+                .Where(line => line.Length > 0)) + "\r\n\r\n");
+
+        private void CaptureWrites()
+        {
+            var written = new StringBuilder();
+            _mockNetworkStream
+                .Setup(ns => ns.WriteAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+                .Callback<byte[], CancellationToken>((buffer, _) => written.Append(Encoding.UTF8.GetString(buffer)));
+            _written = written;
+        }
+
+        private StringBuilder _written = new();
+
+        [Test]
+        public void ValidateWebSocketHeaders_ShouldAcceptValidRequest()
+        {
+            Assert.DoesNotThrow(() => WebSocketUpgradeHandler.ValidateWebSocketHeaders(UpgradeRequest()));
+        }
+
+        [Test]
+        public void ValidateWebSocketHeaders_ShouldAcceptQueryString()
+        {
+            Assert.DoesNotThrow(() => WebSocketUpgradeHandler.ValidateWebSocketHeaders(UpgradeRequest("GET /chat?token=a%20b&x=1 HTTP/1.1")));
+        }
+
+        private static IEnumerable<TestCaseData> InvalidRequests()
+        {
+            yield return new TestCaseData(UpgradeRequest(requestLine: "POST /chat HTTP/1.1")).SetName("Method is POST");
+            yield return new TestCaseData(UpgradeRequest(requestLine: "get /chat HTTP/1.1")).SetName("Method is lower case");
+            yield return new TestCaseData(UpgradeRequest(requestLine: "GET /chat HTTP/1.0")).SetName("HTTP/1.0");
+            yield return new TestCaseData(UpgradeRequest(requestLine: "GET /chat")).SetName("No HTTP version");
+            yield return new TestCaseData(UpgradeRequest(requestLine: "GET http://localhost/chat HTTP/1.1")).SetName("Absolute-form target");
+            yield return new TestCaseData(UpgradeRequest(requestLine: "GET /chat\\x HTTP/1.1")).SetName("Invalid character in target");
+            yield return new TestCaseData(UpgradeRequest(connection: "Connection: keep-alive")).SetName("Connection is not Upgrade");
+            yield return new TestCaseData(UpgradeRequest(upgrade: "Upgrade: h2c")).SetName("Upgrade is not websocket");
+            yield return new TestCaseData(UpgradeRequest(connection: "")).SetName("No Connection header");
+            yield return new TestCaseData(UpgradeRequest(upgrade: "")).SetName("No Upgrade header");
+            yield return new TestCaseData(UpgradeRequest(version: "")).SetName("No version");
+            yield return new TestCaseData(UpgradeRequest(version: "Sec-WebSocket-Version: 8")).SetName("Wrong version");
+            yield return new TestCaseData(UpgradeRequest(key: "")).SetName("No key");
+            yield return new TestCaseData(UpgradeRequest(key: "Sec-WebSocket-Key:   ")).SetName("Blank key");
+            yield return new TestCaseData(UpgradeRequest(key: "Sec-WebSocket-Key: not base64!")).SetName("Key is no base64");
+            yield return new TestCaseData(UpgradeRequest(key: "Sec-WebSocket-Key: " + Convert.ToBase64String(new byte[8]))).SetName("Key too short");
+            yield return new TestCaseData(UpgradeRequest(key: "Sec-WebSocket-Key: " + Convert.ToBase64String(new byte[32]))).SetName("Key too long");
+            yield return new TestCaseData(UpgradeRequest(extra: "Sec-WebSocket-Key: " + ValidKey)).SetName("Key twice");
+        }
+
+        [TestCaseSource(nameof(InvalidRequests))]
+        public void ValidateWebSocketHeaders_ShouldReject(WebContext request)
+        {
+            Assert.Throws<WebSocketUpgradeException>(() => WebSocketUpgradeHandler.ValidateWebSocketHeaders(request));
+        }
+
+        [Test]
+        public void AcceptWebSocketAsync_ShouldThrow_WhenKeyIsMissing()
+        {
+            Assert.ThrowsAsync<WebSocketUpgradeException>(() =>
+                _socketWrapper.AcceptWebSocketAsync(UpgradeRequest(key: ""), new WebContext(), null, CancellationToken.None));
+        }
+
+        [Test]
+        public async Task AcceptWebSocketAsync_ShouldNotSendProtocolHeader_WhenServerSelectsNone()
+        {
+            CaptureWrites();
+            var request = UpgradeRequest(extra: "Sec-WebSocket-Protocol: foo, bar");
+
+            await _socketWrapper.AcceptWebSocketAsync(request, new WebContext(), null, CancellationToken.None);
+
+            Assert.That(_written.ToString(), Does.Contain("101 Switching Protocols").And.Not.Contain("Sec-WebSocket-Protocol"));
+        }
+
+        [Test]
+        public async Task AcceptWebSocketAsync_ShouldSendSelectedProtocol()
+        {
+            CaptureWrites();
+            var request = UpgradeRequest(extra: "Sec-WebSocket-Protocol: foo, bar");
+
+            await _socketWrapper.AcceptWebSocketAsync(request, new WebContext(), "bar", CancellationToken.None);
+
+            Assert.That(_written.ToString(), Does.Contain("Sec-WebSocket-Protocol: bar\r\n"));
+        }
+
+        [Test]
+        public void ProcessWebSocketProtocolHeader_ShouldReturnFalse_WhenServerSelectsNone()
+        {
+            var sendHeader = WebSocketUpgradeHandler.ProcessWebSocketProtocolHeader("foo, bar", null, out var accepted);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(sendHeader, Is.False);
+                Assert.That(accepted, Is.Empty);
+            });
+        }
+
+        [Test]
+        public void AcceptWebSocketAsync_ShouldThrow_WhenHeaderValueContainsLineBreak()
+        {
+            var response = new WebContext();
+            response.Headers.Add("X-Custom", "ok\r\nInjected: yes");
+
+            Assert.ThrowsAsync<WebSocketUpgradeException>(() =>
+                _socketWrapper.AcceptWebSocketAsync(UpgradeRequest(), response, null, CancellationToken.None));
+        }
+
+        [Test]
+        public void RejectWebSocketAsync_ShouldThrow_WhenHeaderValueContainsLineBreak()
+        {
+            CaptureWrites();
+            var response = new WebContext { StatusCode = System.Net.HttpStatusCode.Forbidden };
+            response.Headers.Add("X-Custom", "ok\nInjected: yes");
+
+            Assert.ThrowsAsync<WebSocketUpgradeException>(() => _socketWrapper.RejectWebSocketAsync(response, CancellationToken.None));
+            Assert.That(_written.ToString(), Does.Not.Contain("Injected"));
+        }
+
+        [Test]
+        public void RejectWebSocketAsync_ShouldThrow_WhenHeaderNameContainsLineBreak()
+        {
+            var response = new WebContext { StatusCode = System.Net.HttpStatusCode.Forbidden };
+            response.Headers.Add("X-Custom\r\nInjected", "yes");
+
+            Assert.ThrowsAsync<WebSocketUpgradeException>(() => _socketWrapper.RejectWebSocketAsync(response, CancellationToken.None));
+        }
+
+        [Test]
+        public async Task RejectWebSocketAsync_ShouldSendUtf8ByteCountAsContentLength()
+        {
+            var bytes = new List<byte>();
+            _mockNetworkStream
+                .Setup(ns => ns.WriteAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+                .Callback<byte[], CancellationToken>((buffer, _) => bytes.AddRange(buffer));
+            var response = new WebContext { StatusCode = System.Net.HttpStatusCode.Forbidden, BodyContent = "äöü€" };
+
+            await _socketWrapper.RejectWebSocketAsync(response, CancellationToken.None);
+
+            var text = Encoding.UTF8.GetString(bytes.ToArray());
+            var separator = text.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4;
+            var body = bytes.Skip(Encoding.UTF8.GetByteCount(text[..separator])).ToArray();
+            Assert.Multiple(() =>
+            {
+                Assert.That(body, Has.Length.EqualTo(9));
+                Assert.That(text, Does.Contain("Content-Length: 9\r\n"));
+            });
+        }
+
+        [Test]
+        public async Task SendUpgradeRequestAsync_ShouldSendQueryString()
+        {
+            CaptureWrites();
+            var requestContext = WebContext.CreateRequest("localhost", 8080, "/chat?token=abc");
+
+            await _socketWrapper.SendUpgradeRequestAsync(requestContext, CancellationToken.None);
+
+            Assert.That(_written.ToString(), Does.StartWith("GET /chat?token=abc HTTP/1.1\r\n"));
+        }
+
+        [Test]
+        public async Task SendUpgradeRequestAsync_ShouldAddMissingLeadingSlash()
+        {
+            CaptureWrites();
+            var requestContext = WebContext.CreateRequest("localhost", 8080, "chat?token=abc");
+
+            await _socketWrapper.SendUpgradeRequestAsync(requestContext, CancellationToken.None);
+
+            Assert.That(_written.ToString(), Does.StartWith("GET /chat?token=abc HTTP/1.1\r\n"));
+        }
+
+        [TestCase("/a b")]
+        [TestCase("/a\nb")]
+        [TestCase("/a\r\nX-Injected: 1")]
+        [TestCase("/chat\n")]
+        [TestCase("/chat?x=a b")]
+        [TestCase("/chat#fragment")]
+        [TestCase("/chat%zz")]
+        public void SendUpgradeRequestAsync_ShouldRejectInvalidTarget(string requestPath)
+        {
+            var requestContext = WebContext.CreateRequest("localhost", 8080, requestPath);
+
+            Assert.ThrowsAsync<System.Net.WebSockets.WebSocketException>(() =>
+                _socketWrapper.SendUpgradeRequestAsync(requestContext, CancellationToken.None));
+        }
+
+        [Test]
+        public async Task SendUpgradeRequestAsync_ShouldBracketIPv6AddressInHostHeader()
+        {
+            CaptureWrites();
+            var requestContext = WebContext.CreateRequest("::1", 8080, "/");
+
+            await _socketWrapper.SendUpgradeRequestAsync(requestContext, CancellationToken.None);
+
+            Assert.That(_written.ToString(), Does.Contain("\r\nHost: [::1]:8080\r\n"));
+        }
+
+        [Test]
+        public async Task SendUpgradeRequestAsync_ShouldSendRandomSixteenByteKey()
+        {
+            var keys = new List<string>();
+            for (var i = 0; i < 2; i++)
+            {
+                CaptureWrites();
+                var requestContext = WebContext.CreateRequest("localhost", 80, "/");
+                await _socketWrapper.SendUpgradeRequestAsync(requestContext, CancellationToken.None);
+                keys.Add(requestContext.Headers["Sec-WebSocket-Key"]!);
+            }
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Convert.FromBase64String(keys[0]), Has.Length.EqualTo(16));
+                Assert.That(keys[0], Is.Not.EqualTo(keys[1]));
+            });
+        }
+
+        private static string AcceptFor(string key) =>
+            Convert.ToBase64String(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+
+        [Test]
+        public void ValidateUpgradeResponse_ShouldAccept101WithAnyReasonPhrase()
+        {
+            var requestContext = WebContext.CreateRequest("localhost", 80, "/");
+            requestContext.Headers.Add("Sec-WebSocket-Key", ValidKey);
+            var response = new WebContext($"HTTP/1.1 101 Whatever\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {AcceptFor(ValidKey)}\r\n\r\n");
+
+            Assert.DoesNotThrow(() => WebSocketUpgradeHandler.ValidateUpgradeResponse(response, requestContext));
+        }
+
+        [Test]
+        public void ValidateUpgradeResponse_ShouldReject_WhenReasonPhraseSaysSwitchingProtocolsButCodeDiffers()
+        {
+            var requestContext = WebContext.CreateRequest("localhost", 80, "/");
+            requestContext.Headers.Add("Sec-WebSocket-Key", ValidKey);
+            var response = new WebContext($"HTTP/1.1 200 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {AcceptFor(ValidKey)}\r\n\r\n");
+
+            Assert.Throws<WebSocketUpgradeException>(() => WebSocketUpgradeHandler.ValidateUpgradeResponse(response, requestContext));
+        }
+
+        [Test]
+        public void ValidateUpgradeResponse_ShouldThrowUpgradeException_WhenStatusCodeIsNotANumber()
+        {
+            var requestContext = WebContext.CreateRequest("localhost", 80, "/");
+            var response = new WebContext("HTTP/1.1 abc Switching Protocols\r\nUpgrade: websocket\r\n\r\n");
+
+            Assert.Throws<WebSocketUpgradeException>(() => WebSocketUpgradeHandler.ValidateUpgradeResponse(response, requestContext));
+        }
     }
 }

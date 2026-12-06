@@ -84,6 +84,36 @@ namespace Jung.SimpleWebSocket.Flows
                 await TrySendHeaderTooLargeAsync().ConfigureAwait(false);
                 throw;
             }
+
+            // Answer a request that is not a valid WebSocket upgrade request with 400 before any handler is involved.
+            try
+            {
+                WebSocketUpgradeHandler.ValidateWebSocketHeaders(Request!);
+            }
+            catch (WebSocketUpgradeException exception)
+            {
+                await TrySendBadRequestAsync(exception.Message).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Tells the peer that its request is invalid. Failures are ignored, because the connection is closed afterwards anyway.
+        /// </summary>
+        /// <param name="reason">The reason that is sent as body.</param>
+        private async Task TrySendBadRequestAsync(string reason)
+        {
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
+                cts.CancelAfter(TimeSpan.FromSeconds(2));
+                var response = new WebContext { StatusCode = System.Net.HttpStatusCode.BadRequest, BodyContent = reason };
+                await _upgradeHandler!.RejectWebSocketAsync(response, cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogDebug(exception, "Could not send the 400 response.");
+            }
         }
 
         /// <summary>
@@ -107,13 +137,14 @@ namespace Jung.SimpleWebSocket.Flows
         /// <summary>
         /// Accepts the web socket connection.
         /// </summary>
-        internal async Task AcceptWebSocketAsync()
+        /// <param name="subProtocol">The subprotocol to accept, or <c>null</c> to accept none.</param>
+        internal async Task AcceptWebSocketAsync(string? subProtocol = null)
         {
             // Check if the response context are initialized
             ThrowForResponseContextNotInitialized(_responseContext);
 
             // The client is accepted
-            await _upgradeHandler!.AcceptWebSocketAsync(Request!, _responseContext, null, _cancellationToken).ConfigureAwait(false);
+            await _upgradeHandler!.AcceptWebSocketAsync(Request!, _responseContext, subProtocol, _cancellationToken).ConfigureAwait(false);
 
             // Use the web socket for the client
             Client.UseWebSocket(_upgradeHandler.CreateWebSocket(isServer: true));

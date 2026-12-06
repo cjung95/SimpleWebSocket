@@ -28,8 +28,10 @@ internal partial class WebSocketUpgradeHandler
     private readonly INetworkStream _networkStream;
     private readonly WebSocketHelper _webSocketHelper;
 
-    // Regex for a valid request path: must start with a `/` and can include valid path characters.
-    [GeneratedRegex(@"^\/[a-zA-Z0-9\-._~\/]*$", RegexOptions.Compiled)]
+    // Regex for a valid request target: a path that starts with `/`, optionally followed by a query.
+    // Only unreserved characters, sub-delimiters, `:`, `@`, `/` and percent-encoded bytes are allowed (RFC 3986), so no whitespace or control characters get into the request line.
+    // `\z` is used instead of `$`, because `$` would also match before a trailing line feed.
+    [GeneratedRegex(@"^\/(?:[a-zA-Z0-9\-._~!$&'()*+,;=:@\/]|%[0-9A-Fa-f]{2})*(?:\?(?:[a-zA-Z0-9\-._~!$&'()*+,;=:@\/?]|%[0-9A-Fa-f]{2})*)?\z", RegexOptions.Compiled)]
     private static partial Regex ValidWebSocketPathRegex();
     private static readonly Regex _validPathRegex = ValidWebSocketPathRegex();
 
@@ -155,13 +157,13 @@ internal partial class WebSocketUpgradeHandler
             var protocol = request.GetConcatenatedHeaders("Sec-WebSocket-Protocol");
             if (ProcessWebSocketProtocolHeader(protocol, subProtocol, out var acceptProtocol))
             {
-                response.Headers.Add("Sec-WebSocket-Protocol", acceptProtocol);
+                response.Headers.Set("Sec-WebSocket-Protocol", acceptProtocol);
             }
             var secWebSocketKey = request.Headers["Sec-WebSocket-Key"];
             var secWebSocketAcceptString = ComputeWebSocketAccept(secWebSocketKey!);
-            response.Headers.Add("Connection", "upgrade");
-            response.Headers.Add("Upgrade", "websocket");
-            response.Headers.Add("Sec-WebSocket-Accept", secWebSocketAcceptString);
+            response.Headers.Set("Connection", "upgrade");
+            response.Headers.Set("Upgrade", "websocket");
+            response.Headers.Set("Sec-WebSocket-Accept", secWebSocketAcceptString);
             response.StatusCode = HttpStatusCode.SwitchingProtocols;
             await SendWebSocketResponseHeaders(response, cancellationToken).ConfigureAwait(false);
             _acceptedProtocol = subProtocol;
@@ -202,8 +204,8 @@ internal partial class WebSocketUpgradeHandler
     private async Task SendWebSocketRequestHeaders(WebContext context, CancellationToken cancellationToken)
     {
         var sb = new StringBuilder(
-            $"GET {context.RequestPath} HTTP/1.1\r\n" +
-            $"Host: {context.HostName}:{context.Port}\r\n");
+            $"GET {context.RequestTarget} HTTP/1.1\r\n" +
+            $"Host: {WebContext.FormatHostHeader(context.HostName, context.Port)}\r\n");
         AddHeaders(context, sb);
         CompleteHeaderSection(sb);
 
@@ -215,9 +217,17 @@ internal partial class WebSocketUpgradeHandler
     {
         foreach (string header in response.Headers)
         {
-            sb.Append($"{header}: {response.Headers[header]}\r\n");
+            var value = response.Headers[header];
+            // A CR or LF in a header would let the caller (or data they pass on) inject additional headers or a second response.
+            if (ContainsLineBreak(header) || (value != null && ContainsLineBreak(value)))
+            {
+                throw new WebSocketUpgradeException($"The header '{header.ReplaceLineEndings(" ")}' contains a line break, which is not allowed.");
+            }
+            sb.Append($"{header}: {value}\r\n");
         }
     }
+
+    private static bool ContainsLineBreak(string text) => text.AsSpan().IndexOfAny('\r', '\n') >= 0;
 
     private static void CompleteHeaderSection(StringBuilder sb)
     {
@@ -229,8 +239,34 @@ internal partial class WebSocketUpgradeHandler
         sb.Append(context.BodyContent);
     }
 
-    private static void ValidateWebSocketHeaders(WebContext context)
+    /// <summary>
+    /// Checks that a request is a valid WebSocket upgrade request (RFC 6455, section 4.2.1).
+    /// </summary>
+    /// <param name="context">The request to check.</param>
+    /// <exception cref="WebSocketUpgradeException">The request is not a valid WebSocket upgrade request.</exception>
+    internal static void ValidateWebSocketHeaders(WebContext context)
     {
+        var requestLineParts = context.StatusLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (requestLineParts.Length != 3)
+        {
+            throw new WebSocketUpgradeException("Malformed request line");
+        }
+
+        if (!string.Equals(context.Method, "GET", StringComparison.Ordinal))
+        {
+            throw new WebSocketUpgradeException("A WebSocket upgrade request must use the GET method");
+        }
+
+        if (!string.Equals(context.HttpVersion, "HTTP/1.1", StringComparison.Ordinal))
+        {
+            throw new WebSocketUpgradeException("A WebSocket upgrade request must use HTTP/1.1");
+        }
+
+        if (!_validPathRegex.IsMatch(context.RequestTarget))
+        {
+            throw new WebSocketUpgradeException("Invalid request target");
+        }
+
         if (!context.IsWebSocketRequest)
         {
             throw new WebSocketUpgradeException("Incoming request is no web socket request");
@@ -247,7 +283,14 @@ internal partial class WebSocketUpgradeHandler
         }
 
         var webSocketKey = context.Headers["Sec-WebSocket-Key"];
-        if (!string.IsNullOrWhiteSpace(webSocketKey) && Convert.FromBase64String(webSocketKey).Length != 16)
+        if (string.IsNullOrWhiteSpace(webSocketKey))
+        {
+            throw new WebSocketUpgradeException("Missing Sec-WebSocket-Key header");
+        }
+
+        // The key is 16 random bytes, base64 encoded. A longer key does not fit into the buffer and is rejected as well.
+        Span<byte> keyBytes = stackalloc byte[16];
+        if (!Convert.TryFromBase64String(webSocketKey, keyBytes, out var written) || written != 16)
         {
             throw new WebSocketUpgradeException("Invalid Sec-WebSocket-Key");
         }
@@ -271,8 +314,9 @@ internal partial class WebSocketUpgradeHandler
 
         if (subProtocol == null)
         {
-            // client send some protocols, server specified 'null'. So server should send headers.
-            return true;
+            // The client requested protocols, but the server selected none.
+            // The server must then not send a Sec-WebSocket-Protocol header at all (an empty one is invalid).
+            return false;
         }
 
         string[] array = clientSecWebSocketProtocol.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -289,10 +333,10 @@ internal partial class WebSocketUpgradeHandler
 
     internal async Task SendUpgradeRequestAsync(WebContext requestContext, CancellationToken token)
     {
-        // Generate a random Sec-WebSocket-Key
-        var secWebSocketKey = Convert.ToBase64String(Guid.NewGuid().ToByteArray());
+        // Generate a random Sec-WebSocket-Key: 16 cryptographically random bytes, base64 encoded
+        var secWebSocketKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
 
-        ValidateRequestPath(requestContext.RequestPath);
+        ValidateRequestTarget(requestContext.RequestTarget);
         requestContext.Headers.Add("Upgrade", "websocket");
         requestContext.Headers.Add("Connection", "upgrade");
         requestContext.Headers.Add("Sec-WebSocket-Key", secWebSocketKey);
@@ -301,15 +345,10 @@ internal partial class WebSocketUpgradeHandler
         await SendWebSocketRequestHeaders(requestContext, token).ConfigureAwait(false);
     }
 
-    private static void ValidateRequestPath(string requestPath)
+    private static void ValidateRequestTarget(string requestTarget)
     {
-        if (!requestPath.StartsWith('/'))
-        {
-            requestPath = $"/{requestPath}";
-        }
-
-        // Check if the path matches the valid path pattern
-        if (!_validPathRegex.IsMatch(requestPath))
+        // The target must be a path with an optional query. The leading `/` is added when the request context is created.
+        if (!_validPathRegex.IsMatch(requestTarget))
         {
             throw new WebSocketException("Invalid request path");
         }
@@ -322,8 +361,8 @@ internal partial class WebSocketUpgradeHandler
             throw new WebSocketUpgradeException("Empty response received");
         }
 
-        // Check if the response contains '101 Switching Protocols'
-        if (!response.StatusLine.Contains("101 Switching Protocols"))
+        // Check the status code. The reason phrase is free text and is not evaluated.
+        if (response.StatusCode != HttpStatusCode.SwitchingProtocols)
         {
             if (!string.IsNullOrEmpty(response.BodyContent))
             {
@@ -387,7 +426,7 @@ internal partial class WebSocketUpgradeHandler
     internal async Task RejectWebSocketAsync(WebContext response, CancellationToken cancellationToken)
     {
         // This header is optional, but recommended to inform the client that the connection will be closed
-        response.Headers.Add("Connection", "close");
+        response.Headers.Set("Connection", "close");
 
         // If there is body content, ensure Content-Type and Content-Length headers are set
         if (!string.IsNullOrEmpty(response.BodyContent))
@@ -397,8 +436,8 @@ internal partial class WebSocketUpgradeHandler
             {
                 response.Headers.Add("Content-Type", "text/plain");
             }
-            // Set Content-Length based on the body content length
-            response.Headers.Add("Content-Length", response.BodyContent.Length.ToString());
+            // Content-Length is the number of bytes, not characters. The body is sent as UTF-8.
+            response.Headers.Set("Content-Length", Encoding.UTF8.GetByteCount(response.BodyContent).ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         // Send the rejection response

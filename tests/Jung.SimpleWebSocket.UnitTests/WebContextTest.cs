@@ -276,5 +276,131 @@ namespace Jung.SimpleWebSocket.UnitTests
             // Assert
             Assert.That(result, Is.Null);
         }
+
+        private static string Request(string headers, string requestLine = "GET /chat HTTP/1.1") =>
+            requestLine + "\r\n" + headers + "\r\n\r\n";
+
+        [TestCase("Connection: keep-alive\r\nUpgrade: websocket")]
+        [TestCase("Connection: Upgrade\r\nUpgrade: h2c")]
+        [TestCase("Upgrade: websocket")]
+        [TestCase("Connection: Upgrade")]
+        public void IsWebSocketRequest_ShouldReturnFalse_WhenOnlyOneOfConnectionAndUpgradeMatches(string headers)
+        {
+            var context = new WebContext(Request("Host: localhost\r\n" + headers));
+
+            Assert.That(context.IsWebSocketRequest, Is.False);
+        }
+
+        [Test]
+        public void IsWebSocketRequest_ShouldReturnTrue_WhenConnectionHeaderListsSeveralTokens()
+        {
+            var context = new WebContext(Request("Host: localhost\r\nConnection: keep-alive, Upgrade\r\nUpgrade: WebSocket"));
+
+            Assert.That(context.IsWebSocketRequest, Is.True);
+        }
+
+        [Test]
+        public void RequestPath_And_Query_ShouldBeExposedSeparately()
+        {
+            var context = new WebContext(Request("Host: localhost", "GET /chat/room?token=abc&x=1 HTTP/1.1"));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(context.RequestPath, Is.EqualTo("/chat/room"));
+                Assert.That(context.Query, Is.EqualTo("?token=abc&x=1"));
+                Assert.That(context.RequestTarget, Is.EqualTo("/chat/room?token=abc&x=1"));
+            });
+        }
+
+        [Test]
+        public void Query_ShouldBeEmpty_WhenRequestHasNoQuery()
+        {
+            Assert.That(_requestContext.Query, Is.EqualTo(string.Empty));
+        }
+
+        [Test]
+        public void Method_And_HttpVersion_ShouldBeParsedFromRequestLine()
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(_requestContext.Method, Is.EqualTo("GET"));
+                Assert.That(_requestContext.HttpVersion, Is.EqualTo("HTTP/1.1"));
+            });
+        }
+
+        [TestCase("chat", "/chat")]
+        [TestCase("/chat?token=abc", "/chat?token=abc")]
+        [TestCase("?token=abc", "/?token=abc")]
+        [TestCase("", "/")]
+        public void CreateRequest_ShouldAddMissingLeadingSlash(string requestPath, string expectedTarget)
+        {
+            var context = WebContext.CreateRequest("localhost", 8080, requestPath);
+
+            Assert.That(context.RequestTarget, Is.EqualTo(expectedTarget));
+        }
+
+        [TestCase("[::1]:8080", "::1", 8080)]
+        [TestCase("[::1]", "::1", 80)]
+        [TestCase("[2001:db8::7]:443", "2001:db8::7", 443)]
+        [TestCase("localhost:8080", "localhost", 8080)]
+        [TestCase("localhost", "localhost", 80)]
+        [TestCase("localhost:", "localhost", 80)]
+        [TestCase("192.168.0.1:9000", "192.168.0.1", 9000)]
+        public void HostName_And_Port_ShouldParseHostHeader(string hostHeader, string expectedHost, int expectedPort)
+        {
+            var context = new WebContext(Request("Host: " + hostHeader));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(context.HostName, Is.EqualTo(expectedHost));
+                Assert.That(context.Port, Is.EqualTo(expectedPort));
+            });
+        }
+
+        [TestCase("localhost:abc")]
+        [TestCase("localhost:0")]
+        [TestCase("localhost:65536")]
+        [TestCase("localhost:-1")]
+        [TestCase("localhost:99999999999")]
+        [TestCase("::1")]
+        [TestCase("[::1")]
+        [TestCase("[::1]x")]
+        [TestCase(":8080")]
+        public void HostName_ShouldThrowUpgradeException_WhenHostHeaderIsInvalid(string hostHeader)
+        {
+            var context = new WebContext(Request("Host: " + hostHeader));
+
+            Assert.Throws<WebSocketUpgradeException>(() => { var _ = context.HostName; });
+            Assert.Throws<WebSocketUpgradeException>(() => { var _ = context.Port; });
+        }
+
+        [TestCase("localhost", 80, "localhost:80")]
+        [TestCase("::1", 8080, "[::1]:8080")]
+        [TestCase("[::1]", 8080, "[::1]:8080")]
+        [TestCase("fe80::1%12", 8080, "[fe80::1]:8080")]
+        [TestCase("127.0.0.1", 9, "127.0.0.1:9")]
+        public void FormatHostHeader_ShouldBracketIPv6Addresses(string host, int port, string expected)
+        {
+            Assert.That(WebContext.FormatHostHeader(host, port), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void StatusCode_ShouldIgnoreReasonPhrase()
+        {
+            var context = new WebContext("HTTP/1.1 101 Anything Goes Here\r\n\r\n");
+
+            Assert.That(context.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.SwitchingProtocols));
+        }
+
+        [TestCase("HTTP/1.1 abc Nope")]
+        [TestCase("HTTP/1.1 99999999999 Nope")]
+        [TestCase("HTTP/1.1 -5 Nope")]
+        [TestCase("HTTP/1.1")]
+        public void StatusCode_ShouldThrowUpgradeException_WhenInvalid(string statusLine)
+        {
+            var context = new WebContext(statusLine + "\r\n\r\n");
+
+            Assert.Throws<WebSocketUpgradeException>(() => { var _ = context.StatusCode; });
+        }
     }
 }
