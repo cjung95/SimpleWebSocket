@@ -54,7 +54,7 @@ Order rationale: Session 1 stabilises the build and tests, so every later sessio
 
 ---
 
-## [ ] Session 2: Handshake reader rewrite. Size: large (most important fix)
+## [x] Session 2: Handshake reader rewrite. Size: large (most important fix)
 
 **Start prompt:** "Execute Session 2 of docs/production-readiness-plan.md."
 

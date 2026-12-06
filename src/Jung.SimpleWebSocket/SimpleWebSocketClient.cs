@@ -1,4 +1,4 @@
-﻿// This file is part of the Jung SimpleWebSocket project.
+// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Contracts;
@@ -140,7 +140,8 @@ namespace Jung.SimpleWebSocket
             {
                 _client = new TcpClientWrapper();
                 await _client.ConnectAsync(Host, Port).ConfigureAwait(false);
-                await HandleWebSocketInitiation(_client, linkedTokenSource.Token).ConfigureAwait(false);
+                await WebSocketUpgradeHandler.RunWithHandshakeTimeoutAsync(_options.HandshakeTimeout, linkedTokenSource.Token,
+                    token => HandleWebSocketInitiation(_client, token)).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
@@ -240,7 +241,7 @@ namespace Jung.SimpleWebSocket
             var requestContext = WebContext.CreateRequest(Host, Port, RequestPath);
             requestContext = await RaiseUpgradeEventAsync(requestContext, cancellationToken).ConfigureAwait(false);
             await socketWrapper.SendUpgradeRequestAsync(requestContext, cancellationToken).ConfigureAwait(false);
-            var response = await socketWrapper.AwaitContextAsync(cancellationToken).ConfigureAwait(false);
+            var response = await socketWrapper.AwaitResponseAsync(_options.MaxHandshakeHeaderBytes, cancellationToken).ConfigureAwait(false);
             WebSocketUpgradeHandler.ValidateUpgradeResponse(response, requestContext);
 
             var webSocket = socketWrapper.CreateWebSocket(isServer: false);

@@ -1,4 +1,4 @@
-﻿// This file is part of the Jung SimpleWebSocket project.
+// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 // This code is based on source code from the System.Net.WebSockets project (https://github.com/dotnet/runtime/tree/main/src/libraries/System.Net.WebSockets)
@@ -9,6 +9,7 @@ using Jung.SimpleWebSocket.Contracts;
 using Jung.SimpleWebSocket.Exceptions;
 using Jung.SimpleWebSocket.Helpers;
 using Jung.SimpleWebSocket.Models;
+using Jung.SimpleWebSocket.Wrappers;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -44,22 +45,106 @@ internal partial class WebSocketUpgradeHandler
         _webSocketHelper = webSocketHelper;
     }
 
-    public async Task<WebContext> AwaitContextAsync(CancellationToken cancellationToken)
-    {
-        var buffer = new byte[1024];
-        var sb = new StringBuilder();
-        var readingStarted = false;
+    /// <summary>
+    /// Bytes that were read from the network past the end of the header section. They belong to the WebSocket.
+    /// </summary>
+    private ReadOnlyMemory<byte> _leftover = ReadOnlyMemory<byte>.Empty;
 
-        while (!readingStarted || _networkStream.DataAvailable)
+    /// <summary>
+    /// Runs a handshake step and fails with a <see cref="WebSocketUpgradeException"/> if it takes longer than the timeout.
+    /// </summary>
+    /// <param name="timeout">The time allowed for the step.</param>
+    /// <param name="cancellationToken">The token of the caller. Its cancellation is passed on unchanged.</param>
+    /// <param name="action">The step to run.</param>
+    internal static async Task RunWithHandshakeTimeoutAsync(TimeSpan timeout, CancellationToken cancellationToken, Func<CancellationToken, Task> action)
+    {
+        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutSource.CancelAfter(timeout);
+        try
         {
-            readingStarted = true;
-            var bytesRead = await _networkStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            sb.Append(Encoding.ASCII.GetString(buffer[..bytesRead]));
+            await action(timeoutSource.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timeoutSource.IsCancellationRequested)
+        {
+            throw new WebSocketUpgradeException("The WebSocket handshake timed out.", exception);
+        }
+    }
+
+    /// <summary>
+    /// Reads the HTTP header section up to and including the empty line. Bytes after it are kept for the WebSocket.
+    /// </summary>
+    /// <param name="maxHeaderBytes">The maximum size of the header section.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="HandshakeHeaderTooLargeException">The headers exceed <paramref name="maxHeaderBytes"/>.</exception>
+    /// <exception cref="WebSocketUpgradeException">The peer closed the connection before the headers were complete.</exception>
+    public async Task<WebContext> AwaitContextAsync(int maxHeaderBytes, CancellationToken cancellationToken)
+    {
+        var chunk = new byte[1024];
+        var received = new List<byte>();
+        var searchFrom = 0;
+
+        while (true)
+        {
+            var bytesRead = await _networkStream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (bytesRead == 0)
+            {
+                throw new WebSocketUpgradeException("The remote peer closed the connection during the handshake.");
+            }
+            received.AddRange(chunk.AsSpan(0, bytesRead));
+
+            var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(received);
+            var index = span[searchFrom..].IndexOf("\r\n\r\n"u8);
+            if (index >= 0)
+            {
+                var headerEnd = searchFrom + index + 4;
+                if (headerEnd > maxHeaderBytes)
+                {
+                    throw new HandshakeHeaderTooLargeException(maxHeaderBytes);
+                }
+                _leftover = span[headerEnd..].ToArray();
+                return new WebContext(Encoding.Latin1.GetString(span[..headerEnd]));
+            }
+
+            if (received.Count > maxHeaderBytes)
+            {
+                throw new HandshakeHeaderTooLargeException(maxHeaderBytes);
+            }
+            searchFrom = Math.Max(0, received.Count - 3);
+        }
+    }
+
+    /// <summary>
+    /// Reads the response of the server to the upgrade request. If the upgrade was refused, the body is read as well.
+    /// </summary>
+    /// <param name="maxHeaderBytes">The maximum size of the header section and of an error body.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    public async Task<WebContext> AwaitResponseAsync(int maxHeaderBytes, CancellationToken cancellationToken)
+    {
+        var context = await AwaitContextAsync(maxHeaderBytes, cancellationToken).ConfigureAwait(false);
+
+        if (context.StatusCode == HttpStatusCode.SwitchingProtocols ||
+            !int.TryParse(context.Headers["Content-Length"], out var length) ||
+            length <= 0 || length > maxHeaderBytes)
+        {
+            return context;
         }
 
-        var request = sb.ToString();
-        var context = new WebContext(request);
-        return context;
+        var body = new byte[length];
+        var filled = Math.Min(length, _leftover.Length);
+        _leftover[..filled].CopyTo(body);
+        _leftover = _leftover[filled..];
+        var chunk = new byte[Math.Min(1024, length)];
+        while (filled < length)
+        {
+            var bytesRead = await _networkStream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (bytesRead == 0) break;
+            var take = Math.Min(bytesRead, length - filled);
+            chunk.AsSpan(0, take).CopyTo(body.AsSpan(filled));
+            filled += take;
+        }
+
+        var headerText = context.RawContent;
+        return new WebContext(headerText + Encoding.UTF8.GetString(body, 0, filled));
     }
 
     public async Task AcceptWebSocketAsync(WebContext request, WebContext response, string? subProtocol, CancellationToken cancellationToken)
@@ -294,7 +379,9 @@ internal partial class WebSocketUpgradeHandler
     internal IWebSocket CreateWebSocket(bool isServer, TimeSpan? keepAliveInterval = null)
     {
         keepAliveInterval ??= TimeSpan.FromSeconds(30);
-        return _webSocketHelper.CreateFromStream(_networkStream.Stream, isServer, _acceptedProtocol, keepAliveInterval.Value);
+        Stream stream = _leftover.IsEmpty ? _networkStream.Stream : new PrefixedStream(_leftover, _networkStream.Stream);
+        _leftover = ReadOnlyMemory<byte>.Empty;
+        return _webSocketHelper.CreateFromStream(stream, isServer, _acceptedProtocol, keepAliveInterval.Value);
     }
 
     internal async Task RejectWebSocketAsync(WebContext response, CancellationToken cancellationToken)

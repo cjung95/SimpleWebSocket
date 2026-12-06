@@ -1,4 +1,4 @@
-﻿// This file is part of the Jung SimpleWebSocket project.
+// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Contracts;
@@ -74,5 +74,21 @@ namespace Jung.SimpleWebSocket.Models
         /// The size of the buffer used when sending files. Defaults to 8192 bytes.
         /// </summary>
         public int SendFileBufferSize { get; set; } = 8192;
+
+        /// <summary>
+        /// Maximum size in bytes of the HTTP header section of the WebSocket handshake. Default 16KB.
+        /// </summary>
+        /// <remarks>
+        /// The server answers an oversized request with 431 and closes the connection. The client throws a <see cref="Exceptions.HandshakeHeaderTooLargeException"/>.
+        /// </remarks>
+        public int MaxHandshakeHeaderBytes { get; set; } = 16 * 1024;
+
+        /// <summary>
+        /// Maximum time allowed for the WebSocket handshake. Default 10 seconds.
+        /// </summary>
+        /// <remarks>
+        /// Use <see cref="Timeout.InfiniteTimeSpan"/> to disable the timeout.
+        /// </remarks>
+        public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(10);
     }
 }

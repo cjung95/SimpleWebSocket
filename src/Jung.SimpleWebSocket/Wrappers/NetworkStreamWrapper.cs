@@ -1,4 +1,4 @@
-﻿// This file is part of the Jung SimpleWebSocket project.
+// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Contracts;
@@ -8,8 +8,6 @@ namespace Jung.SimpleWebSocket.Wrappers
 {
     internal class NetworkStreamWrapper(NetworkStream stream) : INetworkStream
     {
-        public bool DataAvailable => stream.DataAvailable;
-
         public Stream Stream => stream;
 
         public void Dispose()

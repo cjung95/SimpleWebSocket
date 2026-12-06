@@ -40,7 +40,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             _mockNetworkStream.InSequence(sequence).Setup(ns => ns.ReadAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(0);
 
             // Act
-            var context = await _socketWrapper.AwaitContextAsync(cancellationToken);
+            var context = await _socketWrapper.AwaitContextAsync(16 * 1024, cancellationToken);
 
             // Assert
             Assert.That(context, Is.Not.Null);
@@ -205,6 +205,132 @@ namespace Jung.SimpleWebSocket.UnitTests
             // Act & Assert
             WebSocketUpgradeHandler.ProcessWebSocketProtocolHeader(protocol, null, out var acceptProtocol);
             Assert.That(acceptProtocol, Is.EqualTo(string.Empty));
+        }
+
+        private void SetupChunkedReads(byte[] data, int chunkSize)
+        {
+            var source = new MemoryStream(data);
+            _mockNetworkStream
+                .Setup(ns => ns.ReadAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+                .Returns<byte[], CancellationToken>((buffer, ct) =>
+                    new ValueTask<int>(source.Read(buffer, 0, Math.Min(chunkSize, buffer.Length))));
+        }
+
+        [Test]
+        public async Task AwaitContextAsync_HeadersSplitByteByByte_ShouldParse()
+        {
+            SetupChunkedReads(Encoding.ASCII.GetBytes("GET /chat HTTP/1.1\r\nHost: localhost:1234\r\n\r\n"), 1);
+
+            var context = await _socketWrapper.AwaitContextAsync(16 * 1024, CancellationToken.None);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(context.HostName, Is.EqualTo("localhost"));
+                Assert.That(context.Port, Is.EqualTo(1234));
+                Assert.That(context.RequestPath, Is.EqualTo("/chat"));
+            });
+        }
+
+        [Test]
+        public async Task AwaitContextAsync_FrameInSameRead_ShouldBeDeliveredToWebSocketStream()
+        {
+            byte[] frame = [0x81, 0x02, (byte)'h', (byte)'i'];
+            var data = Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").Concat(frame).ToArray();
+            SetupChunkedReads(data, 1024);
+            Stream? captured = null;
+            var innerStream = new MemoryStream([0x99]);
+            _mockNetworkStream.SetupGet(ns => ns.Stream).Returns(innerStream);
+            _mockWebSocketHelper
+                .Setup(h => h.CreateFromStream(It.IsAny<Stream>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<TimeSpan>()))
+                .Callback<Stream, bool, string?, TimeSpan>((stream, _, _, _) => captured = stream)
+                .Returns(new Mock<IWebSocket>().Object);
+
+            await _socketWrapper.AwaitContextAsync(16 * 1024, CancellationToken.None);
+            _socketWrapper.CreateWebSocket(isServer: true);
+
+            var buffer = new byte[16];
+            var total = 0;
+            int read;
+            while ((read = await captured!.ReadAsync(buffer.AsMemory(total))) > 0) total += read;
+            Assert.That(buffer[..total], Is.EqualTo(frame.Append((byte)0x99).ToArray()));
+        }
+
+        [Test]
+        public async Task AwaitContextAsync_HeadersExactlyAtLimit_ShouldSucceed()
+        {
+            var request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            SetupChunkedReads(Encoding.ASCII.GetBytes(request), 7);
+
+            var context = await _socketWrapper.AwaitContextAsync(request.Length, CancellationToken.None);
+
+            Assert.That(context.HostName, Is.EqualTo("localhost"));
+        }
+
+        [Test]
+        public void AwaitContextAsync_HeadersOverLimit_ShouldThrowHeaderTooLarge()
+        {
+            var request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            SetupChunkedReads(Encoding.ASCII.GetBytes(request), 7);
+
+            Assert.ThrowsAsync<HandshakeHeaderTooLargeException>(() => _socketWrapper.AwaitContextAsync(request.Length - 1, CancellationToken.None));
+        }
+
+        [Test]
+        public void AwaitContextAsync_NoTerminatorOverLimit_ShouldThrowHeaderTooLarge()
+        {
+            SetupChunkedReads(Encoding.ASCII.GetBytes(new string('a', 5000)), 1024);
+
+            Assert.ThrowsAsync<HandshakeHeaderTooLargeException>(() => _socketWrapper.AwaitContextAsync(2048, CancellationToken.None));
+        }
+
+        [Test]
+        public void AwaitContextAsync_PeerNeverSends_ShouldBeCancelledByTimeout()
+        {
+            _mockNetworkStream
+                .Setup(ns => ns.ReadAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+                .Returns<byte[], CancellationToken>(async (_, ct) =>
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                    return 0;
+                });
+
+            Assert.ThrowsAsync<WebSocketUpgradeException>(() =>
+                WebSocketUpgradeHandler.RunWithHandshakeTimeoutAsync(TimeSpan.FromMilliseconds(50), CancellationToken.None,
+                    ct => _socketWrapper.AwaitContextAsync(16 * 1024, ct)));
+        }
+
+        [Test]
+        public void RunWithHandshakeTimeoutAsync_CallerCancels_ShouldKeepCancellation()
+        {
+            using var cts = new CancellationTokenSource(50);
+            Assert.CatchAsync<OperationCanceledException>(() =>
+                WebSocketUpgradeHandler.RunWithHandshakeTimeoutAsync(TimeSpan.FromSeconds(30), cts.Token,
+                    ct => Task.Delay(Timeout.Infinite, ct)));
+        }
+
+        [Test]
+        public void AwaitContextAsync_EarlyEof_ShouldThrowUpgradeException()
+        {
+            SetupChunkedReads(Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHo"), 1024);
+
+            var ex = Assert.ThrowsAsync<WebSocketUpgradeException>(() => _socketWrapper.AwaitContextAsync(16 * 1024, CancellationToken.None));
+            Assert.That(ex!.Message, Does.Contain("closed the connection"));
+        }
+
+        [Test]
+        public async Task AwaitResponseAsync_RefusedWithBodyInLaterRead_ShouldIncludeBody()
+        {
+            var body = "Connection only possible via local network.";
+            var response = $"HTTP/1.1 403 Forbidden\r\nContent-Length: {body.Length}\r\n\r\n{body}";
+            SetupChunkedReads(Encoding.ASCII.GetBytes(response), 20);
+
+            var context = await _socketWrapper.AwaitResponseAsync(16 * 1024, CancellationToken.None);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(context.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.Forbidden));
+                Assert.That(context.BodyContent, Is.EqualTo(body));
+            });
         }
     }
 }

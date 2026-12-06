@@ -1,7 +1,8 @@
-﻿// This file is part of the Jung SimpleWebSocket project.
+// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Delegates;
+using Jung.SimpleWebSocket.Exceptions;
 using Jung.SimpleWebSocket.Models;
 using Jung.SimpleWebSocket.Models.EventArguments;
 using Jung.SimpleWebSocket.Utility;
@@ -19,9 +20,10 @@ namespace Jung.SimpleWebSocket.Flows
     /// </remarks>
     /// <param name="client">The client to handle.</param>
     /// <param name="server">The server that handles the client.</param>
+    /// <param name="options">The options of the server.</param>
     /// <param name="logger">The logger to log messages</param>
     /// <param name="cancellationToken">The cancellation token of the server.</param>
-    internal class ClientHandlingFlow(SimpleWebSocketServer server, WebSocketServerClient client, ILogger? logger, CancellationToken cancellationToken)
+    internal class ClientHandlingFlow(SimpleWebSocketServer server, WebSocketServerClient client, SimpleWebSocketBaseOptions options, ILogger? logger, CancellationToken cancellationToken)
     {
         /// <summary>
         /// Gets the client associated with the flow.
@@ -70,7 +72,36 @@ namespace Jung.SimpleWebSocket.Flows
         {
             var stream = Client.ClientConnection!.GetStream();
             _upgradeHandler = new WebSocketUpgradeHandler(stream);
-            Request = await _upgradeHandler.AwaitContextAsync(_cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await WebSocketUpgradeHandler.RunWithHandshakeTimeoutAsync(options.HandshakeTimeout, _cancellationToken, async token =>
+                {
+                    Request = await _upgradeHandler.AwaitContextAsync(options.MaxHandshakeHeaderBytes, token).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+            }
+            catch (HandshakeHeaderTooLargeException)
+            {
+                await TrySendHeaderTooLargeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Tells the peer that its headers were too large. Failures are ignored, because the connection is closed afterwards anyway.
+        /// </summary>
+        private async Task TrySendHeaderTooLargeAsync()
+        {
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
+                cts.CancelAfter(TimeSpan.FromSeconds(2));
+                var response = new WebContext { StatusCode = System.Net.HttpStatusCode.RequestHeaderFieldsTooLarge };
+                await _upgradeHandler!.RejectWebSocketAsync(response, cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogDebug(exception, "Could not send the 431 response.");
+            }
         }
 
         /// <summary>

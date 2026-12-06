@@ -1,4 +1,4 @@
-﻿// This file is part of the Jung SimpleWebSocket project.
+// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Exceptions;
@@ -368,6 +368,11 @@ public partial class WebContext(string? content = null)
             return lines[0];
         }
     }
+
+    /// <summary>
+    /// Gets the raw content the context was created from.
+    /// </summary>
+    internal string RawContent => _content;
 
     /// <summary>
     /// Gets a value indicating whether the Content is empty.

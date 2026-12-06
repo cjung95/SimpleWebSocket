@@ -1,4 +1,4 @@
-﻿// This file is part of the Jung SimpleWebSocket project.
+// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Contracts;
@@ -368,7 +368,7 @@ namespace Jung.SimpleWebSocket
         /// <returns>A asynchronous task</returns>
         private async Task HandleClientAsync(WebSocketServerClient client, CancellationToken cancellationToken)
         {
-            var flow = new ClientHandlingFlow(this, client, _logger, cancellationToken);
+            var flow = new ClientHandlingFlow(this, client, _options, _logger, cancellationToken);
             try
             {
                 // Load the request context 
@@ -406,6 +406,10 @@ namespace Jung.SimpleWebSocket
             catch (OperationCanceledException)
             {
                 // Ignore the exception, because it is thrown when cancellation is requested
+            }
+            catch (WebSocketUpgradeException exception)
+            {
+                _logger?.LogWarning(exception, "The upgrade of Client {clientId} failed", flow.Client.Id);
             }
             catch (Exception exception)
             {
