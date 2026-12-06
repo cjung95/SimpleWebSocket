@@ -1,0 +1,61 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Jung.SimpleWebSocket is a .NET 10 library (published as a NuGet package) for WebSocket clients and servers. It does the HTTP upgrade handshake itself on top of `TcpListener`/`TcpClient`, so it does not need `HttpListener`, an HTTP server, or admin rights. It then hands the stream to `System.Net.WebSockets.WebSocket` for framing.
+
+## Commands
+
+CI (`.github/workflows/dotnet.yml`) runs restore, build and test on .NET 10:
+
+```bash
+dotnet restore
+dotnet build --no-restore
+dotnet test --no-build --verbosity normal
+
+# Run a single test class or test (NUnit)
+dotnet test tests/Jung.SimpleWebSocket.UnitTests --filter "FullyQualifiedName~WebContextTest"
+dotnet test tests/Jung.SimpleWebSocket.UnitTests --filter "Name=ChangeClientId_UserIdUnique_ShouldUpdateId"
+
+# Interactive integration tests (console app; prompts for which procedure to run)
+dotnet run --project tests/Jung.SimpleWebSocket.IntegrationTests
+```
+
+- The library project has `GeneratePackageOnBuild=true` and `GenerateDocumentationFile=true`. Every build produces a `.nupkg`, and a public member without an XML doc comment causes a build warning. Every public and internal member has `///` docs; keep it that way.
+- Unit tests use NUnit and Moq. Some tests in `SimpleWebSocketTest.cs` start a real server on a free port (port 0; read the bound port back from `SimpleWebSocketServer.Port`), so they do not conflict.
+- `tests/Jung.SimpleWebSocket.IntegrationTests` is an `Exe`, not a test project, so `dotnet test` does not run it. To add a procedure, create a subclass of `BaseTest` with `[TestInformation(...)]` (it is found by reflection) and register it in the DI container in `Program.cs`.
+- The `Jung.SimpleWebSocket/` and `Jung.SimpleWebSocketTest/` folders at the repo root contain only `bin/obj` leftovers and can be ignored.
+
+## Architecture
+
+All library code is in `src/Jung.SimpleWebSocket/`.
+
+**Class hierarchy.** `SimpleWebSocketBase` (abstract) holds the shared receive loop (`ProcessWebSocketMessagesAsync`), send helpers (`SendDataAsync`, `SendFileAsync`) and dispose logic. It has two subclasses:
+- `SimpleWebSocketClient`: the public client. It performs the client-side upgrade handshake.
+- `WebSocketServerClient`: one connected peer on the server side. Each one is created by `SimpleWebSocketServer`, which is *not* a `SimpleWebSocketBase` subclass. The server keeps peers in `ActiveClients` (a `ConcurrentDictionary` keyed by client id; `ChangeClientId` removes the entry and adds it again).
+
+**Message flow (receive path).** The base receive loop never raises public events directly. Instead:
+1. The loop reads frames in chunks of `ChunkSize`. It enforces `MaxMessageBytes` and `MaxTextBytes`, closing with `MessageTooBig` when a limit is exceeded.
+2. Text is decoded inline. For each binary message, `BinaryMessageProcessorFactory` creates an `IBinaryMessageProcessor` based on `BinaryMessageProcessingMode`:
+   - `AccumulateBinaryInMemoryProcessor` produces a `BinaryReceivedMessage`.
+   - `StreamBinaryToFileProcessor` writes to a temp file and produces a `BinaryMessageSavedMessage` with a cleanup callback. `AutoDeleteTempFiles` and `TempFilesPath` control the temp file.
+3. Results are sent as internal `MessageBase` records (`Models/Messages/`) through `IMessageDispatcher.Dispatch(sender, message)`.
+4. The owner registers a handler per message type (`RegisterHandler<T>`) in its constructor. The client's handlers raise its own events. The server shares a **single dispatcher across all its `WebSocketServerClient`s**; its handlers map the sender to a client id and raise the `Client*Args` events.
+
+To add a new kind of incoming event, you need four pieces: a `MessageBase` subclass, a dispatch call in the base or a processor, a handler registration in both the client and the server, and the matching `EventArgs`. `MessageDispatcher` calls `Debug.Fail` when a message type has no handler.
+
+**Events.** Ordinary events (`EventHandler<T>`) are raised by `AsyncEventRaiser.RaiseAsyncInNewTask` on a separate task, so handlers never block the receive loop. `ClientUpgradeRequestReceivedAsync` is the exception: it is an `AsyncEventHandler<T>` that is awaited during the handshake. Handlers can inspect the request, change the client id or response, or reject the connection by setting `AcceptRequest = false`.
+
+**Server connection lifecycle.** `SimpleWebSocketServer.HandleClientAsync` uses `Flows/ClientHandlingFlow`. The steps are: load the request context (`WebSocketUpgradeHandler` parses the HTTP request into a `WebContext`), raise the upgrade event, accept or reject, add the client to `ActiveClients`, then run the receive loop until disconnect.
+
+**Disconnect semantics.** `DisconnectOrigin` (Local / Remote / ProtocolError / ApplicationError / Unknown) records who ended the connection. A `ConnectionClosedMessage` and the server-side cleanup happen only when the origin is not `Local`; a locally started close does not raise a disconnected event.
+
+**Testability.** `TcpListener`, `TcpClient`, `NetworkStream` and `WebSocket` are wrapped behind interfaces in `Contracts/` (implementations in `Wrappers/`). Internal constructors accept these interfaces and an `IMessageDispatcher`. `AssemblyInfo.cs` uses `InternalsVisibleTo` to expose internals to the unit tests and to Moq (`DynamicProxyGenAssembly2`).
+
+**Conventions.** Disposed, started and shutting-down state uses `int` flags with `Interlocked.Exchange` (0/1), not `bool`. Library awaits use `ConfigureAwait(false)`. Each `.cs` file starts with the two-line MIT header comment. Errors are wrapped in the custom exceptions in `Exceptions/`.
+
+## Docs
+
+There are two READMEs. The root `README.md` is for the GitHub repo. `src/Jung.SimpleWebSocket/docs/README.md` is packed into the NuGet package. When you change usage documentation, update both. The `examples/` projects (basic client/server, user handling, large file transfer) are the reference for public API usage.
