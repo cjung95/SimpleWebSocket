@@ -31,6 +31,16 @@ namespace Jung.SimpleWebSocket.Models
         public string RequestPath { get; set; } = "/";
 
         /// <summary>
+        /// Maximum time allowed for establishing the TCP connection. Default 10 seconds.
+        /// </summary>
+        /// <remarks>
+        /// The WebSocket handshake that follows has its own limit, <see cref="SimpleWebSocketBaseOptions.HandshakeTimeout"/>.
+        /// Use <see cref="Timeout.InfiniteTimeSpan"/> to disable the timeout. A connection attempt that exceeds it throws a
+        /// <see cref="Exceptions.WebSocketConnectionException"/>.
+        /// </remarks>
+        public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+        /// <summary>
         /// Returns the effective host as a string, preferring HostName over IPAddress.
         /// </summary>
         public string Host => HostName ?? IPAddress?.ToString() ?? throw new InvalidOperationException("Either HostName or IPAddress must be set.");

@@ -7,12 +7,25 @@ using Jung.SimpleWebSocket.Models.Messages;
 
 namespace Jung.SimpleWebSocket.MessageProcessors
 {
-    internal class StreamBinaryToFileProcessor : IBinaryMessageProcessor
+    /// <summary>
+    /// Writes a binary message to a temp file in <see cref="SimpleWebSocketBaseOptions.TempFilesPath"/>.
+    /// </summary>
+    /// <remarks>
+    /// The file belongs to the processor until the message is handed over to the dispatcher. From then on the consumer of the event owns it.
+    /// A message that is never handed over is removed by <see cref="AbortAsync"/>.
+    /// </remarks>
+    internal sealed class StreamBinaryToFileProcessor : IBinaryMessageProcessor
     {
         private readonly SimpleWebSocketBaseOptions _options;
         private readonly IMessageDispatcher _messageDispatcher;
-        private readonly string _tempFilePath = string.Empty;
+        private readonly string _tempFilePath;
         private readonly FileStream _fileStream;
+
+        /// <summary>
+        /// A flag indicating whether the processor no longer owns the file, because it was handed over or aborted.
+        /// <para>0 = owns the file, 1 = released</para>
+        /// </summary>
+        private int _released;
 
         public StreamBinaryToFileProcessor(SimpleWebSocketBaseOptions options, IMessageDispatcher messageDispatcher)
         {
@@ -20,7 +33,9 @@ namespace Jung.SimpleWebSocket.MessageProcessors
             _messageDispatcher = messageDispatcher;
 
             // create a temp file for this binary message.
-            _tempFilePath = Path.Combine(Path.GetTempPath(), $"wsbin_{Guid.NewGuid():N}.tmp");
+            var directory = string.IsNullOrWhiteSpace(_options.TempFilesPath) ? Path.GetTempPath() : _options.TempFilesPath;
+            Directory.CreateDirectory(directory);
+            _tempFilePath = Path.Combine(directory, $"wsbin_{Guid.NewGuid():N}.tmp");
 
             var fileOptions = _options.AutoDeleteTempFiles
                 ? FileOptions.DeleteOnClose | FileOptions.SequentialScan
@@ -29,14 +44,8 @@ namespace Jung.SimpleWebSocket.MessageProcessors
             _fileStream = new FileStream(_tempFilePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, _options.FileStreamBufferSize, fileOptions);
         }
 
-
         public async Task ProcessBinaryMessageChunkAsync(byte[] buffer, int chunkSize, CancellationToken cancellationToken)
         {
-            if (_fileStream == null)
-            {
-                throw new InvalidOperationException("File stream unexpectedly null for binary message");
-            }
-
             // write chunk to file
             await _fileStream.WriteAsync(buffer.AsMemory(0, chunkSize), cancellationToken).ConfigureAwait(false);
         }
@@ -50,23 +59,73 @@ namespace Jung.SimpleWebSocket.MessageProcessors
             // Prepare an open readable stream positioned at beginning
             _fileStream.Seek(0, SeekOrigin.Begin);
 
-            // Create a cleanup callback that will dispose the stream and delete the file if configured
-            ValueTask cleanup()
-            {
-                try
-                {
-                    // Dispose the FileStream
-                    // if DeleteOnClose was used the file will be removed when disposed
-                    _fileStream.Dispose();
+            await _messageDispatcher.DispatchAsync(webSocketBase, new BinaryMessageSavedMessage(_fileStream, length, _tempFilePath, CleanupAsync, DiscardAsync), cancellationToken).ConfigureAwait(false);
 
-                    return ValueTask.CompletedTask;
-                }
-                catch (Exception ex)
+            // The dispatcher queued the message. The consumer owns the file now. If dispatching throws, the file is still ours and AbortAsync removes it.
+            Interlocked.Exchange(ref _released, 1);
+        }
+
+        public ValueTask AbortAsync()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 1)
+            {
+                return ValueTask.CompletedTask;
+            }
+
+            CloseAndDelete();
+            return ValueTask.CompletedTask;
+        }
+
+        /// <summary>
+        /// The callback for the consumer: closes the stream. The file is removed with it when <see cref="SimpleWebSocketBaseOptions.AutoDeleteTempFiles"/> is set.
+        /// </summary>
+        private ValueTask CleanupAsync()
+        {
+            try
+            {
+                // If DeleteOnClose was used the file will be removed when disposed
+                _fileStream.Dispose();
+                return ValueTask.CompletedTask;
+            }
+            catch (Exception ex)
+            {
+                return ValueTask.FromException(ex);
+            }
+        }
+
+        /// <summary>
+        /// The callback for a message nobody receives: closes the stream and always removes the file.
+        /// </summary>
+        private ValueTask DiscardAsync()
+        {
+            try
+            {
+                CloseAndDelete();
+                return ValueTask.CompletedTask;
+            }
+            catch (Exception ex)
+            {
+                return ValueTask.FromException(ex);
+            }
+        }
+
+        /// <summary>
+        /// Closes the stream and removes the file, no matter how <see cref="SimpleWebSocketBaseOptions.AutoDeleteTempFiles"/> is set.
+        /// </summary>
+        private void CloseAndDelete()
+        {
+            try
+            {
+                _fileStream.Dispose();
+            }
+            finally
+            {
+                // Without DeleteOnClose the file is still there.
+                if (File.Exists(_tempFilePath))
                 {
-                    return ValueTask.FromException(ex);
+                    File.Delete(_tempFilePath);
                 }
             }
-            await _messageDispatcher.DispatchAsync(webSocketBase, new BinaryMessageSavedMessage(_fileStream, length, _tempFilePath, cleanup), cancellationToken).ConfigureAwait(false);
         }
     }
 }

@@ -139,7 +139,7 @@ Files: [SimpleWebSocketServer.cs](src/Jung.SimpleWebSocket/SimpleWebSocketServer
 
 ---
 
-## [ ] Session 6: Client lifecycle and temp files. Size: medium
+## [x] Session 6: Client lifecycle and temp files. Size: medium
 
 **Start prompt:** "Execute Session 6 of docs/production-readiness-plan.md."
 

@@ -55,17 +55,27 @@ namespace Jung.SimpleWebSocket.Models
         public int FileStreamBufferSize { get; set; } = 4 * 1024;
 
         /// <summary>
-        /// If true, temp files created for streamed binary messages will be created with DeleteOnClose.
+        /// If true, temp files created for streamed binary messages are deleted as soon as their stream is closed. Default true.
         /// </summary>
         /// <remarks>
         /// Relevant only when <see cref="MessageProcessingMode"/> is <see cref="BinaryMessageProcessingMode.StreamBinaryToFile"/>.
+        /// <para>
+        /// The stream is closed when the handler of the event calls <c>CompleteProcessingAsync</c> on the event arguments. The handler must call it,
+        /// also when it fails; otherwise the stream stays open and the file is only removed when the stream is finalized by the garbage collector.
+        /// If you set this to false, the file stays on disk after <c>CompleteProcessingAsync</c> and you are responsible for deleting it.
+        /// </para>
+        /// <para>
+        /// Independent of this option, the library removes the file itself when it is not handed to a handler: when the connection ends in
+        /// the middle of a message, when a size limit is exceeded, or when the event has no subscriber.
+        /// </para>
         /// </remarks>
-        public bool AutoDeleteTempFiles { get; set; } = false;
+        public bool AutoDeleteTempFiles { get; set; } = true;
 
         /// <summary>
-        /// The path where temp files for streamed binary messages are created. Defaults to system temp path.
+        /// The directory where temp files for streamed binary messages are created. Defaults to the system temp path.
         /// </summary>
         /// <remarks>
+        /// The directory is created if it does not exist. An empty value means the system temp path.
         /// Relevant only when <see cref="MessageProcessingMode"/> is <see cref="BinaryMessageProcessingMode.StreamBinaryToFile"/>.
         /// </remarks>
         public string TempFilesPath { get; set; } = Path.GetTempPath();

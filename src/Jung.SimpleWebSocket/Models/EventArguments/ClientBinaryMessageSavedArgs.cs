@@ -8,6 +8,10 @@ namespace Jung.SimpleWebSocket.Models.EventArguments
     /// </summary>
     /// <remarks>
     /// Initializes a new instance of the <see cref="ClientBinaryMessageSavedArgs"/> class.
+    /// <para>
+    /// The handler must call <see cref="CompleteProcessingAsync"/> when it is done, also when it fails. Until then the stream stays open
+    /// and the file stays on disk. If the event has no subscriber, the library discards the file itself.
+    /// </para>
     /// </remarks>
     /// <param name="stream">
     /// An open readable <see cref="Stream"/> positioned at the beginning of the message data.

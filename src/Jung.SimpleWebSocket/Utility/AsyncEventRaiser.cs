@@ -110,5 +110,43 @@ namespace Jung.SimpleWebSocket.Utility
                 }
             }
         }
+
+        /// <summary>
+        /// Raises an event whose arguments carry a resource, such as a temp file. Without a subscriber nobody could release the resource, so it is discarded.
+        /// </summary>
+        /// <typeparam name="TEventArgs">The type of the event arguments.</typeparam>
+        /// <param name="event">The event handler</param>
+        /// <param name="sender">The sender of the event.</param>
+        /// <param name="e">The event arguments.</param>
+        /// <param name="discard">Releases the resource.</param>
+        /// <param name="eventName">Name of the parameter <paramref name="event"/>. Supplied automatically by the compiler</param>
+        internal void RaiseOrDiscard<TEventArgs>(EventHandler<TEventArgs>? @event, object sender, TEventArgs e, Func<ValueTask> discard, [CallerArgumentExpression(nameof(@event))] string? eventName = null) where TEventArgs : class
+        {
+            if (@event == null)
+            {
+                _logger?.LogDebug("No subscriber for \"{EventName}\", the message is discarded.", eventName);
+                Discard(discard);
+                return;
+            }
+
+            Raise(@event, sender, e, eventName);
+        }
+
+        /// <summary>
+        /// Releases the resource of an event that is not raised. Errors are logged.
+        /// </summary>
+        /// <param name="discard">Releases the resource.</param>
+        internal void Discard(Func<ValueTask> discard)
+        {
+            try
+            {
+                // The callbacks are synchronous, so this does not block.
+                discard().AsTask().GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Error discarding a message that nobody receives.");
+            }
+        }
     }
 }

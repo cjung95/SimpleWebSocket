@@ -48,8 +48,8 @@ namespace Jung.SimpleWebSocket.Utility
         /// </summary>
         /// <param name="item">The item to execute.</param>
         /// <param name="cancellationToken">A token to cancel the wait for free capacity.</param>
-        /// <returns>A task that completes when the item is queued. The item is dropped if the queue is already completed.</returns>
-        internal async ValueTask EnqueueAsync(Action item, CancellationToken cancellationToken)
+        /// <returns>A task that completes when the item is queued. Its result is <see langword="false"/> if the queue is already completed and the item was dropped.</returns>
+        internal async ValueTask<bool> EnqueueAsync(Action item, CancellationToken cancellationToken)
         {
             var acquired = false;
             if (Volatile.Read(ref _closing) == 0)
@@ -59,10 +59,16 @@ namespace Jung.SimpleWebSocket.Utility
             }
 
             // While closing no slot is taken. The consumer still releases one per item, which only raises the count.
-            if (!_channel.Writer.TryWrite(item) && acquired)
+            if (_channel.Writer.TryWrite(item))
+            {
+                return true;
+            }
+
+            if (acquired)
             {
                 _capacity.Release();
             }
+            return false;
         }
 
         /// <summary>

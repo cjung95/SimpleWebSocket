@@ -7,7 +7,11 @@ namespace Jung.SimpleWebSocket.Models.EventArguments
     /// Event arguments for a binary message that was saved to disk (streaming mode).
     /// </summary>
     /// <remarks>
-    /// Initializes a new instance of the <see cref="ClientBinaryMessageSavedArgs"/> class.
+    /// Initializes a new instance of the <see cref="BinaryMessageSavedArgs"/> class.
+    /// <para>
+    /// The handler must call <see cref="CompleteProcessingAsync"/> when it is done, also when it fails. Until then the stream stays open
+    /// and the file stays on disk. If the event has no subscriber, the library discards the file itself.
+    /// </para>
     /// </remarks>
     /// <param name="stream">
     /// An open readable <see cref="Stream"/> positioned at the beginning of the message data.
@@ -43,7 +47,8 @@ namespace Jung.SimpleWebSocket.Models.EventArguments
         private Func<ValueTask>? _completeProcessing = completeProcessingAsync ?? throw new ArgumentNullException(nameof(completeProcessingAsync));
 
         /// <summary>
-        /// Signals that the consumer has finished processing the stream and the server may clean up resources.
+        /// Signals that the consumer has finished processing the stream, so the stream is closed and, with
+        /// <see cref="SimpleWebSocketBaseOptions.AutoDeleteTempFiles"/>, the temp file is deleted.
         /// This method is idempotent: only the first caller will trigger the server-provided cleanup callback.
         /// </summary>
         /// <returns>A <see cref="ValueTask"/> that completes when cleanup is finished.</returns>

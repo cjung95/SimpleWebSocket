@@ -35,5 +35,12 @@ namespace Jung.SimpleWebSocket.MessageProcessors
 
             await _messageDispatcher.DispatchAsync(webSocketBase, new BinaryReceivedMessage(bytes), cancellationToken).ConfigureAwait(false);
         }
+
+        public ValueTask AbortAsync()
+        {
+            // Nothing but memory is held, which the garbage collector releases. Disposing makes it earlier.
+            _binaryStream?.Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 }

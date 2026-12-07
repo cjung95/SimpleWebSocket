@@ -115,11 +115,16 @@ namespace Jung.SimpleWebSocket
         /// </summary>
         /// <param name="raise">The action that raises the event.</param>
         /// <param name="cancellationToken">A token to cancel waiting for free capacity.</param>
+        /// <param name="onDropped">Called when the event is not queued because the connection has no queue or it is already completed. Lets the
+        /// caller release resources that the event would have carried.</param>
         /// <returns>A task that completes when the event is queued.</returns>
-        internal ValueTask EnqueueEventAsync(Action raise, CancellationToken cancellationToken)
+        internal async ValueTask EnqueueEventAsync(Action raise, CancellationToken cancellationToken, Action? onDropped = null)
         {
             var queue = _eventQueue;
-            return queue == null ? ValueTask.CompletedTask : queue.EnqueueAsync(raise, cancellationToken);
+            if (queue == null || !await queue.EnqueueAsync(raise, cancellationToken).ConfigureAwait(false))
+            {
+                onDropped?.Invoke();
+            }
         }
 
         private protected async Task SendDataAsync(byte[] data, WebSocketMessageType messageType = WebSocketMessageType.Binary, CancellationToken? cancellationToken = null)
@@ -203,6 +208,8 @@ namespace Jung.SimpleWebSocket
         {
             EnsureWebSocketInitialized();
 
+            // The loop belongs to this connection. A later connection of the same instance must not change what it reads from.
+            var webSocket = WebSocket;
             string? closeStatusDescription = null;
             var chunkSize = _options.ChunkSize > 0 ? _options.ChunkSize : (4 * 1024);
             var buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
@@ -213,7 +220,7 @@ namespace Jung.SimpleWebSocket
 
             try
             {
-                while (WebSocket.State == WebSocketState.Open)
+                while (webSocket.State == WebSocketState.Open)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
@@ -225,12 +232,12 @@ namespace Jung.SimpleWebSocket
 
                     do
                     {
-                        result = await WebSocket.ReceiveAsync(new Memory<byte>(buffer, 0, chunkSize), cancellationToken).ConfigureAwait(false);
+                        result = await webSocket.ReceiveAsync(new Memory<byte>(buffer, 0, chunkSize), cancellationToken).ConfigureAwait(false);
 
                         if (result.MessageType == WebSocketMessageType.Close)
                         {
                             _logger?.LogDebug("Close message received from remote. Status: {status}, Description: {description}",
-                                WebSocket.CloseStatus, WebSocket.CloseStatusDescription);
+                                webSocket.CloseStatus, webSocket.CloseStatusDescription);
                             break;
                         }
 
@@ -241,7 +248,7 @@ namespace Jung.SimpleWebSocket
                             {
                                 DisconnectOrigin = DisconnectOrigin.ApplicationError;
                                 closeStatusDescription = "Message too large";
-                                await WebSocket.CloseAsync(WebSocketCloseStatus.MessageTooBig, closeStatusDescription, CancellationToken.None).ConfigureAwait(false);
+                                await webSocket.CloseAsync(WebSocketCloseStatus.MessageTooBig, closeStatusDescription, CancellationToken.None).ConfigureAwait(false);
                                 return;
                             }
 
@@ -255,7 +262,7 @@ namespace Jung.SimpleWebSocket
                                 {
                                     DisconnectOrigin = DisconnectOrigin.ApplicationError;
                                     closeStatusDescription = "Text message too large";
-                                    await WebSocket.CloseAsync(WebSocketCloseStatus.MessageTooBig, closeStatusDescription, CancellationToken.None).ConfigureAwait(false);
+                                    await webSocket.CloseAsync(WebSocketCloseStatus.MessageTooBig, closeStatusDescription, CancellationToken.None).ConfigureAwait(false);
                                     return;
                                 }
 
@@ -285,16 +292,16 @@ namespace Jung.SimpleWebSocket
 
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
-                        closeStatusDescription = WebSocket.CloseStatusDescription;
+                        closeStatusDescription = webSocket.CloseStatusDescription;
 
                         // If we received a close frame, the remote is initiating the close
                         // so we respond with our own close frame.
 
-                        if (WebSocket.State == WebSocketState.CloseReceived)
+                        if (webSocket.State == WebSocketState.CloseReceived)
                         {
                             DisconnectOrigin = DisconnectOrigin.Remote;
-                            var closeStatus = WebSocket.CloseStatus ?? WebSocketCloseStatus.NormalClosure;
-                            await WebSocket.CloseAsync(closeStatus, string.Empty, CancellationToken.None).ConfigureAwait(false);
+                            var closeStatus = webSocket.CloseStatus ?? WebSocketCloseStatus.NormalClosure;
+                            await webSocket.CloseAsync(closeStatus, string.Empty, CancellationToken.None).ConfigureAwait(false);
                         }
                         break;
                     }
@@ -353,6 +360,19 @@ namespace Jung.SimpleWebSocket
             finally
             {
                 ArrayPool<byte>.Shared.Return(buffer);
+
+                // A message that was not completed (limit exceeded, connection lost, canceled) must not leave its resources behind.
+                if (binaryMessageProcessor != null)
+                {
+                    try
+                    {
+                        await binaryMessageProcessor.AbortAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        _logger?.LogError(exception, "Error discarding an unfinished binary message.");
+                    }
+                }
 
                 // From here on the queue accepts items without a capacity limit, so the final event can not block.
                 eventQueue?.BeginClose();

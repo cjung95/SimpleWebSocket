@@ -184,7 +184,10 @@ namespace Jung.SimpleWebSocket
             _messageDispatcher.RegisterHandler<BinaryMessageSavedMessage>((client, message, token) =>
             {
                 var args = new ClientBinaryMessageSavedArgs(message.FileStream, message.Length, message.TempFilePath, message.Cleanup, GetClientId(client));
-                return client.EnqueueEventAsync(() => _asyncEventRaiser.Raise(BinaryMessageSaved, this, args), token);
+                return client.EnqueueEventAsync(
+                    () => _asyncEventRaiser.RaiseOrDiscard(BinaryMessageSaved, this, args, message.Discard),
+                    token,
+                    onDropped: () => _asyncEventRaiser.Discard(message.Discard));
             });
 
             static string GetClientId(SimpleWebSocketBase client)
