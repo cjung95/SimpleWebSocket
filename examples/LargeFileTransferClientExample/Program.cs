@@ -22,7 +22,7 @@ namespace LargeFileTransferClientExample
             };
 
             // Create the WebSocket client
-            using var simpleWebSocketClient = new SimpleWebSocketClient(clientOptions);
+            await using var simpleWebSocketClient = new SimpleWebSocketClient(clientOptions);
 
             // Subscribe to client events
             simpleWebSocketClient.Disconnected += (s, e) => Console.WriteLine($"Disconnected from the server. Reason: {e.ClosingStatusDescription}");
@@ -44,7 +44,7 @@ namespace LargeFileTransferClientExample
 
                 Console.WriteLine("File sent, now closing the client.");
 
-                // You do not have to explicitly disconnect the client because of the using statement
+                // "await using" disconnects the client gracefully on exit, so this call is optional.
                 // We do it anyway to send the server the closing status description
                 await simpleWebSocketClient.DisconnectAsync("Client is shutting down");
             }

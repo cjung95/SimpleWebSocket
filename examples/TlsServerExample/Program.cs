@@ -48,7 +48,7 @@ namespace TlsServerExample
                     Tls = new SslServerAuthenticationOptions { ServerCertificate = certificate }
                 };
 
-                using var server = new SimpleWebSocketServer(serverOptions);
+                await using var server = new SimpleWebSocketServer(serverOptions);
 
                 server.ClientConnected += (s, e) => Console.WriteLine($"Client connected: {e.ClientId}");
                 server.ClientDisconnected += (s, e) => Console.WriteLine($"Client disconnected: {e.Client.Id}, Reason: {e.ClosingStatusDescription}");
@@ -62,7 +62,7 @@ namespace TlsServerExample
                     {
                         if (server.TryGetClientById(e.ClientId, out var client))
                         {
-                            await client.SendMessageAsync($"Echo: {e.Message}");
+                            await client.SendTextMessageAsync($"Echo: {e.Message}");
                         }
                     }
                     catch (Exception exception)

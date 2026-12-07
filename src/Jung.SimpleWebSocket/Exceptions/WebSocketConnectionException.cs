@@ -6,7 +6,7 @@ namespace Jung.SimpleWebSocket.Exceptions
     /// <summary>
     /// Represents an exception that occurs during a WebSocket connection attempt.
     /// </summary>
-    public class WebSocketConnectionException : Exception
+    public class WebSocketConnectionException : SimpleWebSocketException
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="WebSocketConnectionException"/> class.

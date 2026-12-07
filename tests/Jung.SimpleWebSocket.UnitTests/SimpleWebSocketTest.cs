@@ -169,7 +169,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             server.MessageReceived += (sender, receivedMessageArgs) =>
             {
                 var serverConnection = server.GetClientById(receivedMessageArgs.ClientId);
-                serverConnection.SendMessageAsync(receivedMessageArgs.Message).Wait();
+                serverConnection.SendTextMessageAsync(receivedMessageArgs.Message).Wait();
             };
 
             server.ClientConnected += (sender, obj) =>
@@ -289,7 +289,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             server.MessageReceived += (sender, receivedMessageArgs) =>
             {
                 var serverConnection = server.GetClientById(receivedMessageArgs.ClientId);
-                serverConnection.SendMessageAsync(receivedMessageArgs.Message).Wait();
+                serverConnection.SendTextMessageAsync(receivedMessageArgs.Message).Wait();
             };
 
             server.ClientConnected += (sender, obj) =>
@@ -456,7 +456,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             server.MessageReceived += (sender, receivedMessageArgs) =>
             {
                 var serverConnection = server.GetClientById(receivedMessageArgs.ClientId);
-                serverConnection.SendMessageAsync(receivedMessageArgs.Message).Wait();
+                serverConnection.SendTextMessageAsync(receivedMessageArgs.Message).Wait();
             };
 
             server.ClientConnected += (sender, obj) =>

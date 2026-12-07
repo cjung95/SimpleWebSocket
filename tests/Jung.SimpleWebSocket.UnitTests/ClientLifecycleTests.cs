@@ -47,7 +47,7 @@ namespace Jung.SimpleWebSocket.UnitTests
         public async Task DisconnectAndReconnectImmediately_TenTimes_EveryConnectionWorks()
         {
             using var server = StartServer();
-            server.ClientConnected += async (_, args) => await server.GetClientById(args.ClientId).SendMessageAsync("welcome");
+            server.ClientConnected += async (_, args) => await server.GetClientById(args.ClientId).SendTextMessageAsync("welcome");
             using var client = CreateClient(server.Port);
             var disconnects = 0;
             client.Disconnected += (_, _) => Interlocked.Increment(ref disconnects);
@@ -123,9 +123,9 @@ namespace Jung.SimpleWebSocket.UnitTests
             server.ClientConnected += async (_, args) =>
             {
                 var peer = server.GetClientById(args.ClientId);
-                await peer.SendMessageAsync("1");
-                await peer.SendMessageAsync("2");
-                await peer.SendMessageAsync("3");
+                await peer.SendTextMessageAsync("1");
+                await peer.SendTextMessageAsync("2");
+                await peer.SendTextMessageAsync("3");
             };
             var serverReceived = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             server.MessageReceived += (_, args) => serverReceived.TrySetResult(args.Message);

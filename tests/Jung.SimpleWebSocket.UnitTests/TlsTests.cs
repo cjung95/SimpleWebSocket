@@ -59,7 +59,7 @@ namespace Jung.SimpleWebSocket.UnitTests
         public async Task Wss_RoundTrip_TextAndBinaryInBothDirections()
         {
             using var server = StartServer();
-            server.ClientConnected += async (_, args) => await server.GetClientById(args.ClientId).SendMessageAsync("hello from server");
+            server.ClientConnected += async (_, args) => await server.GetClientById(args.ClientId).SendTextMessageAsync("hello from server");
             var serverText = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             var serverBinary = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             server.MessageReceived += (_, args) => serverText.TrySetResult(args.Message);

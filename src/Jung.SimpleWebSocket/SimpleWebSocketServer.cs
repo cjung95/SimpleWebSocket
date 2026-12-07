@@ -27,7 +27,7 @@ namespace Jung.SimpleWebSocket
     /// Initializes a new instance of the <see cref="SimpleWebSocketServer"/> class that listens
     /// for incoming connection attempts on the specified local IP address and port number.
     /// </remarks>
-    public class SimpleWebSocketServer : IWebSocketServer, IDisposable
+    public sealed class SimpleWebSocketServer : IWebSocketServer, IDisposable
     {
         /// <inheritdoc/>
         public IPAddress LocalIpAddress { get; }
@@ -42,7 +42,7 @@ namespace Jung.SimpleWebSocket
         /// <summary>
         /// The logger to write internal log messages.
         /// </summary>
-        protected readonly ILogger<SimpleWebSocketServer>? _logger;
+        private readonly ILogger<SimpleWebSocketServer>? _logger;
 
         /// <summary>
         /// Represents the message dispatcher used to route messages to their appropriate handlers.
@@ -65,7 +65,7 @@ namespace Jung.SimpleWebSocket
         /// <summary>
         /// The CancellationTokenSource for managing cancellation.
         /// </summary>
-        protected CancellationTokenSource _cancellationTokenSource = new();
+        private CancellationTokenSource _cancellationTokenSource = new();
 
         /// <summary>
         /// A dictionary of active clients.
@@ -122,13 +122,13 @@ namespace Jung.SimpleWebSocket
         /// A flag indicating whether the server is disposed.
         /// <para>0 = false, 1 = true</para>
         /// </summary>
-        protected int _disposed;
+        private int _disposed;
 
         /// <summary>
         /// A flag indicating whether the server is disposing.
         /// <para>0 = false, 1 = true</para>
         /// </summary>
-        protected int _disposing;
+        private int _disposing;
 
         /// <summary>
         /// The server that listens for incoming connection attempts.
@@ -418,7 +418,7 @@ namespace Jung.SimpleWebSocket
         }
 
         /// <inheritdoc/>
-        /// <exception cref="WebSocketServerException"></exception>
+        /// <exception cref="ClientNotFoundException">No client with the id is connected.</exception>
         public WebSocketServerClient GetClientById(string clientId)
         {
             ThrowIfDisposed();
@@ -427,7 +427,7 @@ namespace Jung.SimpleWebSocket
             {
                 return client;
             }
-            throw new WebSocketServerException(message: "Client not found");
+            throw new ClientNotFoundException(message: "Client not found");
         }
 
         /// <inheritdoc/>
@@ -600,6 +600,25 @@ namespace Jung.SimpleWebSocket
                     Interlocked.Decrement(ref _connectionCount);
                 }
             }
+        }
+
+        /// <inheritdoc/>
+        public async ValueTask DisposeAsync()
+        {
+            if (Volatile.Read(ref _disposing) == 0)
+            {
+                try
+                {
+                    // Dispose finds the server already shut down and only releases what is left.
+                    await ShutdownServerAsync().ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    _logger?.LogDebug(exception, "The server did not shut down cleanly while disposing.");
+                }
+            }
+
+            Dispose();
         }
 
         /// <inheritdoc/>

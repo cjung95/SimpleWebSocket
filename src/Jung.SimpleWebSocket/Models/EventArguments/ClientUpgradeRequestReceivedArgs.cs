@@ -11,7 +11,7 @@ namespace Jung.SimpleWebSocket.Models.EventArguments;
 /// <param name="Client">The client that is sending the upgrade request.</param>
 /// <param name="WebContext">The context of the request.</param>
 /// <param name="Logger">The current Logger.</param>
-public record ClientUpgradeRequestReceivedArgs(WebSocketServerClient Client, WebContext WebContext, ILogger? Logger)
+public sealed record ClientUpgradeRequestReceivedArgs(WebSocketServerClient Client, WebContext WebContext, ILogger? Logger)
 {
     private WebContext? _responseContext;
     private string _clientId = Client.Id;

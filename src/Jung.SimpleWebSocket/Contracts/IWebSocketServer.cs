@@ -13,7 +13,11 @@ namespace Jung.SimpleWebSocket.Contracts;
 /// <summary>
 /// Represents a WebSocket server.
 /// </summary>
-public interface IWebSocketServer : IDisposable
+/// <remarks>
+/// <see cref="IDisposable.Dispose"/> shuts the server down and blocks until all clients are closed. <see cref="IAsyncDisposable.DisposeAsync"/>
+/// does the same without blocking (see <see cref="ShutdownServerAsync"/>), so prefer <c>await using</c> where possible.
+/// </remarks>
+public interface IWebSocketServer : IDisposable, IAsyncDisposable
 {
     /// <summary>
     /// Gets the local ip address of the WebSocket server.
@@ -75,6 +79,7 @@ public interface IWebSocketServer : IDisposable
     /// </summary>
     /// <param name="clientId">The id of the client</param>
     /// <returns>The client</returns>
+    /// <exception cref="ClientNotFoundException">No client with the id is connected.</exception>
     WebSocketServerClient GetClientById(string clientId);
 
     /// <summary>
@@ -89,7 +94,6 @@ public interface IWebSocketServer : IDisposable
     /// Starts the WebSocket server.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
     void Start(CancellationToken cancellationToken = default);
 
     /// <summary>

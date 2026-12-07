@@ -200,9 +200,11 @@ Done: `examples/TlsServerExample` and `examples/TlsClientExample` (added to the 
 
 ---
 
-## [ ] Session 9: Public API cleanup and docs. Size: medium
+## [x] Session 9: Public API cleanup and docs. Size: medium
 
 **Start prompt:** "Execute Session 9 of docs/production-readiness-plan.md."
+
+Done: the three endpoint classes and all event args are sealed, the `protected` fields are gone, `CancellationToken? = null` became `CancellationToken = default`, `SendMessageAsync` became `SendTextMessageAsync`, client and server are `IAsyncDisposable`. Beyond the list below: the exception hierarchy (`ClientNotFoundException`, `ClientIdAlreadyExistsException` under `WebSocketServerException`, `WebSocketConnectionException` under `SimpleWebSocketException`), `ConnectedAt` replaces the never-set `FirstSeen`/`LastConnectionTimestamp`, interface doc fixes. Both READMEs have a quick start, options tables and a temp file section; `CHANGELOG.md` is new; the examples use `await using`. Tests in `ApiSurfaceTests.cs`.
 
 1. Make the `protected` fields on public unsealed classes private: `_cancellationTokenSource`, `_options`, `_logger`, `_baseDisposed`, `_disposed`, `_disposing`. Seal the classes that are not meant to be subclassed (`SimpleWebSocketServer`, `WebSocketServerClient`, `SimpleWebSocketClient`). Do this only if no example derives from them.
 2. Change `CancellationToken? cancellationToken = null` to `CancellationToken cancellationToken = default` everywhere, for example in `WebSocketServerClient.Send*` and `SendDataAsync`.

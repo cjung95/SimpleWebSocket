@@ -24,7 +24,7 @@ namespace Jung.SimpleWebSocket
     /// <remarks>
     /// Initializes a new instance of the <see cref="SimpleWebSocketClient"/> class that connects to a WebSocket server.
     /// </remarks>
-    public class SimpleWebSocketClient : SimpleWebSocketBase, IWebSocketClient
+    public sealed class SimpleWebSocketClient : SimpleWebSocketBase, IWebSocketClient
     {
         /// <inheritdoc/>
         public string Host { get; }
@@ -399,12 +399,34 @@ namespace Jung.SimpleWebSocket
             if (!IsConnected) throw new WebSocketClientException(message: "Client is not connected");
         }
 
+        /// <inheritdoc/>
+        /// <remarks>
+        /// A failing or timed out close is logged and does not prevent the disposal.
+        /// </remarks>
+        public async ValueTask DisposeAsync()
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                try
+                {
+                    await DisconnectAsync().ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    _logger?.LogDebug(exception, "The connection did not close cleanly while disposing the client.");
+                }
+            }
+
+            Dispose();
+            GC.SuppressFinalize(this);
+        }
+
         /// <summary>
         /// Releases the resources used by the current instance of the class.
         /// </summary>
         /// <param name="disposing"><see langword="true"/> to release both managed and unmanaged resources; <see langword="false"/> to release
         /// only unmanaged resources. This  is the typical pattern for the Dispose method.</param>
-        protected override void Dispose(bool disposing)
+        private protected override void Dispose(bool disposing)
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 1)
             {

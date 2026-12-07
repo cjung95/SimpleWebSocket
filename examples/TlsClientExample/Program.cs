@@ -47,7 +47,7 @@ namespace TlsClientExample
                 return CryptographicOperations.FixedTimeEquals(presented.GetCertHash(HashAlgorithmName.SHA256), pinnedHash);
             };
 
-            using var client = new SimpleWebSocketClient(clientOptions);
+            await using var client = new SimpleWebSocketClient(clientOptions);
             client.Disconnected += (s, e) => Console.WriteLine($"Disconnected from the server. Reason: {e.ClosingStatusDescription}");
             client.MessageReceived += (s, e) => Console.WriteLine($"Message received from server: {e.Message}");
 

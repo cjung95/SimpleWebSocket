@@ -43,7 +43,7 @@ namespace Jung.SimpleWebSocket.UnitTests
         {
             using var server = StartServer();
             server.ClientConnected += async (_, args) =>
-                await server.GetClientById(args.ClientId).SendMessageAsync("hello from server");
+                await server.GetClientById(args.ClientId).SendTextMessageAsync("hello from server");
 
             for (var i = 0; i < 10; i++)
             {

@@ -10,4 +10,4 @@ namespace Jung.SimpleWebSocket.Models.EventArguments;
 /// </summary>
 /// <param name="WebContext">The context of the request.</param>
 /// <param name="Logger">The current Logger.</param>
-public record SendingUpgradeRequestArgs(WebContext WebContext, ILogger? Logger);
+public sealed record SendingUpgradeRequestArgs(WebContext WebContext, ILogger? Logger);

@@ -196,7 +196,7 @@ namespace Jung.SimpleWebSocket.UnitTests
 
             await client.ConnectAsync();
             var serverSide = server.GetClientById(await connected.Task.WaitAsync(_wait));
-            for (var i = 0; i < 1000; i++) await serverSide.SendMessageAsync(i.ToString());
+            for (var i = 0; i < 1000; i++) await serverSide.SendTextMessageAsync(i.ToString());
 
             await done.Task.WaitAsync(_wait);
             Assert.That(received, Is.EqualTo(Enumerable.Range(0, 1000)));
@@ -297,7 +297,7 @@ namespace Jung.SimpleWebSocket.UnitTests
 
             await client.ConnectAsync();
             var serverSide = server.GetClientById(await connected.Task.WaitAsync(_wait));
-            for (var i = 0; i < count; i++) await serverSide.SendMessageAsync(i.ToString());
+            for (var i = 0; i < count; i++) await serverSide.SendTextMessageAsync(i.ToString());
             await server.CloseClientConnectionAsync(serverSide);
 
             await done.Task.WaitAsync(_wait);

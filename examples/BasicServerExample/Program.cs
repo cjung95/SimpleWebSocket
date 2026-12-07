@@ -12,7 +12,7 @@ namespace BasicServerExample
         /// <summary>
         /// An example of a basic WebSocket server using the Jung.SimpleWebSocket library.
         /// </summary>
-        static void Main()
+        static async Task Main()
         {
             // Create server options
             var serverOptions = new SimpleWebSocketServerOptions()
@@ -23,7 +23,7 @@ namespace BasicServerExample
             };
 
             // Create the WebSocket server
-            using var simpleWebSocketServer = new SimpleWebSocketServer(serverOptions);
+            await using var simpleWebSocketServer = new SimpleWebSocketServer(serverOptions);
 
             // Subscribe to the server events
             simpleWebSocketServer.ClientConnected += (s, e) => Console.WriteLine($"Client connected: {e.ClientId}");
@@ -40,8 +40,7 @@ namespace BasicServerExample
             Console.WriteLine("Press Enter to stop the server...");
             Console.ReadKey();
 
-            // You do not have to explicitly shutdown the server because of the using statement
-            // simpleWebSocketServer.ShutdownServerAsync().Wait();
+            // "await using" shuts the server down gracefully when Main ends, and closes all clients.
         }
 
         /// <summary>

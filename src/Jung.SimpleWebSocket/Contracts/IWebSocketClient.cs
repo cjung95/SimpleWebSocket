@@ -9,20 +9,24 @@ namespace Jung.SimpleWebSocket.Contracts;
 /// <summary>
 /// Represents A simple WebSocket client.
 /// </summary>
-public interface IWebSocketClient : IDisposable
+/// <remarks>
+/// <see cref="IDisposable.Dispose"/> releases the connection without waiting for the peer. <see cref="IAsyncDisposable.DisposeAsync"/> first
+/// closes the connection gracefully (see <see cref="DisconnectAsync"/>), so prefer <c>await using</c> where possible.
+/// </remarks>
+public interface IWebSocketClient : IDisposable, IAsyncDisposable
 {
     /// <summary>
-    /// Gets the local ip address of the WebSocket server.
+    /// Gets the host name or IP address of the WebSocket server the client connects to.
     /// </summary>
     string Host { get; }
 
     /// <summary>
-    /// Gets the port of the WebSocket server.
+    /// Gets the port of the WebSocket server the client connects to.
     /// </summary>
     int Port { get; }
 
     /// <summary>
-    /// Gets the request path of the WebSocket server.
+    /// Gets the request path (the resource of the HTTP upgrade request) the client connects to.
     /// </summary>
     string RequestPath { get; }
 
@@ -61,7 +65,7 @@ public interface IWebSocketClient : IDisposable
     event AsyncEventHandler<SendingUpgradeRequestArgs>? SendingUpgradeRequestAsync;
 
     /// <summary>
-    /// Sends a message to all connected clients asynchronously.
+    /// Sends a text message to the connected WebSocket server.
     /// </summary>
     /// <param name="message">The message to send.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -85,7 +89,7 @@ public interface IWebSocketClient : IDisposable
     Task SendFileAsync(string filePath, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Starts the WebSocket server asynchronously.
+    /// Connects to the WebSocket server and performs the upgrade handshake.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous operation.</returns>

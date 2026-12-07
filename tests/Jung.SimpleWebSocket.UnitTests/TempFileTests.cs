@@ -318,7 +318,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             {
                 var peer = server.GetClientById(args.ClientId);
                 await peer.SendBinaryDataAsync(new byte[3000]);
-                await peer.SendMessageAsync("after the binary message");
+                await peer.SendTextMessageAsync("after the binary message");
             };
             var options = new SimpleWebSocketClientOptions
             {

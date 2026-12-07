@@ -24,12 +24,12 @@ namespace Jung.SimpleWebSocket
         /// <summary>
         /// The CancellationTokenSource for managing cancellation.
         /// </summary>
-        protected CancellationTokenSource _cancellationTokenSource = new();
+        private protected CancellationTokenSource _cancellationTokenSource = new();
 
         /// <summary>
         /// The options for the WebSocket Base.
         /// </summary>
-        protected readonly SimpleWebSocketBaseOptions _options;
+        private protected readonly SimpleWebSocketBaseOptions _options;
 
         /// <summary>
         /// Provides access to the message dispatcher used for sending and processing messages within the system.
@@ -45,7 +45,7 @@ namespace Jung.SimpleWebSocket
         /// A flag indicating whether the base is disposed.
         /// <para>0 = false, 1 = true</para>
         /// </summary>
-        protected int _baseDisposed;
+        private protected int _baseDisposed;
 
         /// <summary>
         /// Represents a factory responsible for creating instances of binary message processors.
@@ -55,7 +55,7 @@ namespace Jung.SimpleWebSocket
         /// <summary>
         /// The logger to write internal log messages.
         /// </summary>
-        protected readonly ILogger? _logger;
+        private protected readonly ILogger? _logger;
 
         /// <summary>
         /// Serializes sends, so the frames of a multi-frame message are never interleaved with other messages.
@@ -81,7 +81,7 @@ namespace Jung.SimpleWebSocket
         public DisconnectOrigin DisconnectOrigin
         {
             get => (DisconnectOrigin)Volatile.Read(ref _disconnectOrigin);
-            protected set => Volatile.Write(ref _disconnectOrigin, (int)value);
+            private protected set => Volatile.Write(ref _disconnectOrigin, (int)value);
         }
 
         /// <summary>
@@ -224,12 +224,11 @@ namespace Jung.SimpleWebSocket
             }
         }
 
-        private protected async Task SendDataAsync(byte[] data, WebSocketMessageType messageType = WebSocketMessageType.Binary, CancellationToken? cancellationToken = null)
+        private protected async Task SendDataAsync(byte[] data, WebSocketMessageType messageType = WebSocketMessageType.Binary, CancellationToken cancellationToken = default)
         {
             EnsureWebSocketInitialized();
 
-            cancellationToken ??= CancellationToken.None;
-            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
 
             try
             {
@@ -251,12 +250,11 @@ namespace Jung.SimpleWebSocket
             }
         }
 
-        private protected async Task SendFileAsync(string filePath, int sendFileBufferSize, CancellationToken? cancellationToken = null)
+        private protected async Task SendFileAsync(string filePath, int sendFileBufferSize, CancellationToken cancellationToken = default)
         {
             EnsureWebSocketInitialized();
 
-            cancellationToken ??= CancellationToken.None;
-            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
 
             byte[] buffer = ArrayPool<byte>.Shared.Rent(sendFileBufferSize);
             var lockTaken = false;
@@ -529,7 +527,7 @@ namespace Jung.SimpleWebSocket
         /// </summary>
         /// <param name="disposing"><see langword="true"/> to release both managed and unmanaged resources; <see langword="false"/> to release
         /// only unmanaged resources. This  is the typical pattern for the Dispose method.</param>
-        protected virtual void Dispose(bool disposing)
+        private protected virtual void Dispose(bool disposing)
         {
             // Ensure this block runs only once.
             if (Interlocked.Exchange(ref _baseDisposed, 1) == 1)

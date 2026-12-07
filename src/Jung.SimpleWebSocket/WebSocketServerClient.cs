@@ -15,7 +15,7 @@ namespace Jung.SimpleWebSocket
     /// <summary>
     /// Represents a WebSocket client of the server.
     /// </summary>
-    public class WebSocketServerClient : SimpleWebSocketBase
+    public sealed class WebSocketServerClient : SimpleWebSocketBase
     {
         /// <summary>
         /// Gets the unique identifier of the WebSocket client.
@@ -56,14 +56,9 @@ namespace Jung.SimpleWebSocket
         }
 
         /// <summary>
-        /// Gets the timestamp when the WebSocket client was last seen.
+        /// Gets the time (UTC) when the connection of the client was accepted.
         /// </summary>
-        public DateTime LastConnectionTimestamp { get; private set; }
-
-        /// <summary>
-        /// Gets the timestamp when the WebSocket client was first seen.
-        /// </summary>
-        public DateTime FirstSeen { get; private set; }
+        public DateTime ConnectedAt { get; } = DateTime.UtcNow;
 
         /// <summary>
         /// Gets the remote endpoint of the WebSocket client.
@@ -97,10 +92,6 @@ namespace Jung.SimpleWebSocket
         internal WebSocketServerClient()
             : base(new SimpleWebSocketServerOptions())
         {
-            // Set timestamps to now
-            FirstSeen = DateTime.UtcNow;
-            LastConnectionTimestamp = FirstSeen;
-
         }
 
         /// <summary>
@@ -129,23 +120,45 @@ namespace Jung.SimpleWebSocket
             Id = id;
         }
 
-        /// <inheritdoc/>
-        public async Task SendMessageAsync(string message, CancellationToken? cancellationToken = null)
+        /// <summary>
+        /// Sends a text message to the client.
+        /// </summary>
+        /// <param name="message">The text to send.</param>
+        /// <param name="cancellationToken">A token to cancel the send.</param>
+        /// <returns>A task that completes when the message is sent.</returns>
+        /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
+        /// <exception cref="Exceptions.WebSocketClientException">The message could not be sent.</exception>
+        public async Task SendTextMessageAsync(string message, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             var buffer = Encoding.UTF8.GetBytes(message);
             await SendDataAsync(buffer, WebSocketMessageType.Text, cancellationToken).ConfigureAwait(false);
         }
 
-        /// <inheritdoc/>
-        public async Task SendBinaryDataAsync(byte[] data, CancellationToken? cancellationToken = null)
+        /// <summary>
+        /// Sends binary data to the client as one message.
+        /// </summary>
+        /// <param name="data">The payload to send.</param>
+        /// <param name="cancellationToken">A token to cancel the send.</param>
+        /// <returns>A task that completes when the message is sent.</returns>
+        /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
+        /// <exception cref="Exceptions.WebSocketClientException">The data could not be sent.</exception>
+        public async Task SendBinaryDataAsync(byte[] data, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             await SendDataAsync(data, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        /// <inheritdoc/>
-        public async Task SendFileAsync(string filePath, CancellationToken? cancellationToken = null)
+        /// <summary>
+        /// Sends a file to the client as one binary message. No other message is sent in between its frames.
+        /// </summary>
+        /// <param name="filePath">The path of the file to send.</param>
+        /// <param name="cancellationToken">A token to cancel the send.</param>
+        /// <returns>A task that completes when the file is sent.</returns>
+        /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
+        /// <exception cref="FileNotFoundException">The file does not exist.</exception>
+        /// <exception cref="Exceptions.WebSocketClientException">The file could not be sent.</exception>
+        public async Task SendFileAsync(string filePath, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             if (!File.Exists(filePath)) throw new FileNotFoundException("File not found", filePath);
@@ -157,7 +170,7 @@ namespace Jung.SimpleWebSocket
         /// </summary>
         /// <param name="disposing"><see langword="true"/> to release both managed and unmanaged resources; <see langword="false"/> to release
         /// only unmanaged resources. This  is the typical pattern for the Dispose method.</param>
-        protected override void Dispose(bool disposing)
+        private protected override void Dispose(bool disposing)
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 1)
             {
