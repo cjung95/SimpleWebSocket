@@ -4,6 +4,7 @@
 using Jung.SimpleWebSocket.Contracts;
 using Jung.SimpleWebSocket.Models;
 using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -26,7 +27,7 @@ namespace Jung.SimpleWebSocket
         /// <remarks>
         /// The properties can be used to store additional information about the client.
         /// </remarks>
-        public Dictionary<string, object> Properties { get; } = [];
+        public ConcurrentDictionary<string, object> Properties { get; } = [];
 
         /// <summary>
         /// Gets the connection of the WebSocket client.
@@ -82,22 +83,28 @@ namespace Jung.SimpleWebSocket
         }
 
         /// <summary>
+        /// Checks that a string can be used as a client id. Any string that is not empty or white space is valid.
+        /// </summary>
+        /// <param name="id">The id to check.</param>
+        /// <param name="paramName">The name of the parameter that is reported in the exception.</param>
+        /// <exception cref="ArgumentException">The id is <c>null</c>, empty or consists only of white space.</exception>
+        internal static void ValidateId(string? id, string paramName = "id")
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(id, paramName);
+        }
+
+        /// <summary>
         /// Updates the WebSocket client with a new identifier.
         /// </summary>
+        /// <remarks>
+        /// This only changes the id of the client. The server has to move its entry as well, so use
+        /// <see cref="SimpleWebSocketServer.ChangeClientId(WebSocketServerClient, string)"/> for a client that is connected.
+        /// </remarks>
         /// <param name="id">The new identifier of the client</param>
-        /// <exception cref="ArgumentException">Throws when the id is not a valid <see cref="Guid"/> or <see cref="Guid.Empty"/>.</exception>
+        /// <exception cref="ArgumentException">Throws when the id is empty or consists only of white space.</exception>
         internal void UpdateId(string id)
         {
-            if (!Guid.TryParse(id, out var guid))
-            {
-                throw new ArgumentException("Id is not a valid Guid", nameof(id));
-            }
-
-            if (guid == Guid.Empty)
-            {
-                throw new ArgumentException("Id cannot be empty", nameof(id));
-            }
-
+            ValidateId(id);
             Id = id;
         }
 

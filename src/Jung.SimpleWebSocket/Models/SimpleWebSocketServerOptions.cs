@@ -47,6 +47,33 @@ namespace Jung.SimpleWebSocket.Models
         /// </summary>
         public int Port { get; set; } = 8080;
 
-       
+        private int _maxConnections;
+
+        /// <summary>
+        /// Maximum number of connections the server handles at the same time. Default 0, which means no limit.
+        /// </summary>
+        /// <remarks>
+        /// Every accepted TCP connection counts, including those that have not finished the handshake yet. A connection over the limit
+        /// is answered with <c>503 Service Unavailable</c> and closed.
+        /// </remarks>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is less than 0.</exception>
+        public int MaxConnections
+        {
+            get => _maxConnections;
+            set
+            {
+                ArgumentOutOfRangeException.ThrowIfNegative(value);
+                _maxConnections = value;
+            }
+        }
+
+        /// <summary>
+        /// Maximum time <see cref="SimpleWebSocketServer.ShutdownServerAsync"/> waits for the clients to answer the close frame. Default 5 seconds.
+        /// </summary>
+        /// <remarks>
+        /// All clients are closed in parallel. A client that has not completed the close handshake in time is aborted.
+        /// Use <see cref="Timeout.InfiniteTimeSpan"/> to wait without a limit.
+        /// </remarks>
+        public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(5);
     }
 }

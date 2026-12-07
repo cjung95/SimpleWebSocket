@@ -104,6 +104,16 @@ namespace Jung.SimpleWebSocket
         private int _serverShuttingDown;
 
         /// <summary>
+        /// The number of connections that are currently handled, from accept until the connection is released.
+        /// </summary>
+        private int _connectionCount;
+
+        /// <summary>
+        /// Guards every change that touches more than one entry of <see cref="ActiveClients"/> (add, remove, change of an id).
+        /// </summary>
+        private readonly object _clientsLock = new();
+
+        /// <summary>
         /// A flag indicating whether the server is disposed.
         /// </summary>
         public bool Disposed => _disposed == 1;
@@ -217,41 +227,124 @@ namespace Jung.SimpleWebSocket
                 throw new WebSocketServerException("Server is already started");
             }
 
-            _cancellationTokenSource = new CancellationTokenSource();
-            var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
+            CancellationTokenSource? linkedTokenSource = null;
+            ITcpListener listener;
+            try
+            {
+                _cancellationTokenSource = new CancellationTokenSource();
+                linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
 
-            _tcpListener ??= new TcpListenerWrapper(LocalIpAddress, Port);
-            _tcpListener.Start();
-            if (_tcpListener.LocalPort != 0)
-            {
-                // read back the bound port, which is relevant if port 0 was requested
-                Port = _tcpListener.LocalPort;
+                listener = _tcpListener ??= new TcpListenerWrapper(LocalIpAddress, Port);
+                listener.Start();
+                if (listener.LocalPort != 0)
+                {
+                    // read back the bound port, which is relevant if port 0 was requested
+                    Port = listener.LocalPort;
+                }
             }
-            _ = Task.Run(async delegate
+            catch
             {
+                // A server that failed to start (for example because the port is in use) must be startable again.
+                linkedTokenSource?.Dispose();
+                _tcpListener?.Dispose();
+                _tcpListener = null;
+                Interlocked.Exchange(ref _isStarted, 0);
+                throw;
+            }
+
+            _ = Task.Run(() => AcceptClientsAsync(listener, linkedTokenSource));
+        }
+
+        /// <summary>
+        /// The first delay after a failed accept. It doubles with every further failure in a row.
+        /// </summary>
+        internal static readonly TimeSpan AcceptErrorBaseDelay = TimeSpan.FromMilliseconds(100);
+
+        /// <summary>
+        /// The longest delay after a failed accept.
+        /// </summary>
+        internal static readonly TimeSpan AcceptErrorMaxDelay = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// Accepts connections until the server is stopped.
+        /// </summary>
+        /// <param name="listener">The listener to accept connections from. It is a parameter, because the field is cleared on shutdown.</param>
+        /// <param name="linkedTokenSource">The source of the token that stops the loop. It is disposed when the loop ends.</param>
+        private async Task AcceptClientsAsync(ITcpListener listener, CancellationTokenSource linkedTokenSource)
+        {
+            using (linkedTokenSource)
+            {
+                var token = linkedTokenSource.Token;
+                var consecutiveErrors = 0;
                 _logger?.LogInformation("Server started at {LocalIpAddress}:{Port}", LocalIpAddress, Port);
-                while (!linkedTokenSource.IsCancellationRequested)
+
+                while (!token.IsCancellationRequested)
                 {
                     try
                     {
                         // Accept the client
-                        var tcpClient = await _tcpListener.AcceptTcpClientAsync(linkedTokenSource.Token).ConfigureAwait(false);
-                        var client = new WebSocketServerClient(_messageDispatcher, tcpClient, _options, _logger);
-
-                        _logger?.LogDebug("Client connected from {endpoint}", client.ClientConnection!.RemoteEndPoint);
-
-                        _ = HandleClientAsync(client, linkedTokenSource.Token);
+                        var tcpClient = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
+                        consecutiveErrors = 0;
+                        StartHandlingConnection(tcpClient, token);
                     }
-                    catch (OperationCanceledException)
+                    catch (Exception) when (token.IsCancellationRequested)
                     {
                         // Ignore the exception, because it is thrown when cancellation is requested
+                        // (or because the listener was disposed while the server shuts down)
                     }
                     catch (Exception exception)
                     {
-                        _logger?.LogError(exception, "Error while accepting Client.");
+                        consecutiveErrors++;
+                        var delay = GetAcceptErrorDelay(consecutiveErrors);
+                        _logger?.LogError(exception, "Error while accepting Client. Waiting {delay} before the next attempt.", delay);
+
+                        // Without the delay a permanent error (for example running out of handles) would make this loop spin.
+                        try
+                        {
+                            await Task.Delay(delay, token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            // The server is stopping
+                        }
                     }
                 }
-            }, linkedTokenSource.Token);
+            }
+        }
+
+        /// <summary>
+        /// Gets the time to wait after a number of failed accepts in a row.
+        /// </summary>
+        /// <param name="consecutiveErrors">The number of failures in a row, at least 1.</param>
+        internal static TimeSpan GetAcceptErrorDelay(int consecutiveErrors)
+        {
+            var exponent = Math.Min(consecutiveErrors - 1, 16);
+            var delay = TimeSpan.FromTicks(AcceptErrorBaseDelay.Ticks << exponent);
+            return delay < AcceptErrorMaxDelay ? delay : AcceptErrorMaxDelay;
+        }
+
+        /// <summary>
+        /// Counts the connection and hands it to <see cref="HandleClientAsync"/>, or rejects it if the connection limit is reached.
+        /// </summary>
+        /// <param name="tcpClient">The accepted connection.</param>
+        /// <param name="cancellationToken">The cancellation token of the server.</param>
+        private void StartHandlingConnection(ITcpClient tcpClient, CancellationToken cancellationToken)
+        {
+            // Count first, then compare. Two connections that arrive at the same time can never both slip under the limit.
+            var connections = Interlocked.Increment(ref _connectionCount);
+            var maxConnections = _options.MaxConnections;
+            if (maxConnections > 0 && connections > maxConnections)
+            {
+                Interlocked.Decrement(ref _connectionCount);
+                _logger?.LogDebug("Connection from {endpoint} rejected, the limit of {maxConnections} connections is reached", tcpClient.RemoteEndPoint, maxConnections);
+                _ = ClientHandlingFlow.RejectConnectionLimitAsync(tcpClient, _logger, cancellationToken);
+                return;
+            }
+
+            var client = new WebSocketServerClient(_messageDispatcher, tcpClient, _options, _logger);
+            _logger?.LogDebug("Client connected from {endpoint}", tcpClient.RemoteEndPoint);
+
+            _ = HandleClientAsync(client, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -265,34 +358,56 @@ namespace Jung.SimpleWebSocket
                 return;
             }
 
-            if (Interlocked.Exchange(ref _isStarted, 0) == 0)
+            try
             {
-                _logger?.LogInformation("Server is not started");
-                return;
+                if (Interlocked.Exchange(ref _isStarted, 0) == 0)
+                {
+                    _logger?.LogInformation("Server is not started");
+                    return;
+                }
+
+                _logger?.LogInformation("Shutting down server...");
+
+                using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
+                if (_options.ShutdownTimeout != Timeout.InfiniteTimeSpan)
+                {
+                    // A client that does not answer the close frame must not block the shutdown. It is aborted when the time is up.
+                    linkedTokenSource.CancelAfter(_options.ShutdownTimeout);
+                }
+
+                // copying the active clients to avoid a collection modified exception
+                var activeClients = ActiveClients.Values.ToArray();
+                await Task.WhenAll(activeClients.Select(client => CloseAndDisposeClientAsync(client, closeStatus, closeDescription, linkedTokenSource.Token))).ConfigureAwait(false);
+
+                CleanupServerResources();
+                _logger?.LogInformation("Server shutdown complete.");
             }
-
-            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
-
-            _logger?.LogInformation("Shutting down server...");
-
-            // copying the active clients to avoid a collection modified exception
-            var activeClients = ActiveClients.Values.ToArray();
-            foreach (var client in activeClients)
+            finally
             {
-                try
-                {
-                    await client.CloseConnectionAsync(closeStatus, closeDescription, linkedTokenSource.Token).ConfigureAwait(false);
-                    ActiveClients.TryRemove(client.Id, out _);
-                }
-                catch
-                {
-                    // Ignore the exception, because it's not the server's problem if a client does not close the connection
-                }
+                // Also reset when the server was not started, otherwise the next shutdown would be skipped.
+                Interlocked.Exchange(ref _serverShuttingDown, 0);
             }
+        }
 
-            CleanupServerResources();
-            _serverShuttingDown = 0;
-            _logger?.LogInformation("Server shutdown complete.");
+        /// <summary>
+        /// Closes a client, then removes and disposes it, even if the close fails or times out.
+        /// </summary>
+        private async Task CloseAndDisposeClientAsync(WebSocketServerClient client, WebSocketCloseStatus closeStatus, string closeDescription, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await client.CloseConnectionAsync(closeStatus, closeDescription, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                // It is not the server's problem if a client does not close the connection
+                _logger?.LogDebug(exception, "Client {clientId} did not close cleanly during the shutdown.", client.Id);
+            }
+            finally
+            {
+                RemoveClient(client);
+                client.Dispose();
+            }
         }
 
         /// <inheritdoc/>
@@ -327,23 +442,70 @@ namespace Jung.SimpleWebSocket
         public void ChangeClientId(WebSocketServerClient client, string newId)
         {
             ThrowIfDisposed();
+            ArgumentNullException.ThrowIfNull(client);
 
-            // if the client is not found or the new id is already in use, throw an exception
-            if (!ActiveClients.TryGetValue(client.Id, out var _)) throw new ClientNotFoundException(message: "A client with the given clientId was not found");
-            if (ActiveClients.ContainsKey(newId)) throw new ClientIdAlreadyExistsException(message: "A client with the new clientId already exists");
+            // Validate everything before the dictionary is touched, so a failure can not lose the client.
+            WebSocketServerClient.ValidateId(newId, nameof(newId));
 
-            // because the id is used as a key in the dictionary,
-            // we have to remove the client and add it again with the new id
-            if (ActiveClients.TryRemove(client.Id, out _))
+            lock (_clientsLock)
             {
-                client.UpdateId(newId);
+                var oldId = client.Id;
+                if (!ActiveClients.TryGetValue(oldId, out var registered) || !ReferenceEquals(registered, client))
+                {
+                    throw new ClientNotFoundException(message: "A client with the given clientId was not found");
+                }
+
+                if (string.Equals(oldId, newId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                // Because the id is the key of the dictionary, the client is registered under the new id first. TryAdd claims the id
+                // atomically and fails without changing anything if it is taken. Only then the old entry is removed,
+                // so at no point the client is missing from the dictionary.
+                if (!ActiveClients.TryAdd(newId, client))
+                {
+                    throw new ClientIdAlreadyExistsException(message: "A client with the new clientId already exists");
+                }
+
+                try
+                {
+                    client.UpdateId(newId);
+                }
+                catch
+                {
+                    // restore the old state
+                    ActiveClients.TryRemove(new KeyValuePair<string, WebSocketServerClient>(newId, client));
+                    throw;
+                }
+
+                ActiveClients.TryRemove(new KeyValuePair<string, WebSocketServerClient>(oldId, client));
             }
-            if (!ActiveClients.TryAdd(newId, client))
+        }
+
+        /// <summary>
+        /// Adds a client under its current id.
+        /// </summary>
+        /// <param name="client">The client to add.</param>
+        /// <returns><c>true</c> if the client was added. <c>false</c> if another client already uses the id.</returns>
+        internal bool TryAddClient(WebSocketServerClient client)
+        {
+            lock (_clientsLock)
             {
-                // If adding the client with the new id fails, we have to close the connection and throw an exception
-                // otherwise the client would be in an inconsistent state
-                _ = client.CloseConnectionAsync(WebSocketCloseStatus.InternalServerError, "Error while changing client clientId", _cancellationTokenSource.Token);
-                throw new WebSocketServerException(message: "Error while changing client clientId. The client connection was closed.");
+                return ActiveClients.TryAdd(client.Id, client);
+            }
+        }
+
+        /// <summary>
+        /// Removes a client. The entry is only removed if it belongs to this very client, never a different client with the same id.
+        /// </summary>
+        /// <param name="client">The client to remove.</param>
+        /// <returns><c>true</c> if the client was registered and is removed now.</returns>
+        internal bool RemoveClient(WebSocketServerClient client)
+        {
+            lock (_clientsLock)
+            {
+                return ActiveClients.TryRemove(new KeyValuePair<string, WebSocketServerClient>(client.Id, client));
             }
         }
 
@@ -351,7 +513,7 @@ namespace Jung.SimpleWebSocket
         public async Task CloseClientConnectionAsync(WebSocketServerClient client, WebSocketCloseStatus closeStatus = WebSocketCloseStatus.NormalClosure, string closeDescription = "Connection closed by server", CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
-            if (ActiveClients.TryRemove(client.Id, out var _))
+            if (RemoveClient(client))
             {
                 using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
                 await client.CloseConnectionAsync(closeStatus, closeDescription, linkedTokenSource.Token).ConfigureAwait(false);
@@ -378,11 +540,13 @@ namespace Jung.SimpleWebSocket
                 // Respond to the upgrade request
                 if (eventArgs.AcceptRequest)
                 {
-                    // Accept the WebSocket connection
-                    await flow.AcceptWebSocketAsync(eventArgs.SubProtocol).ConfigureAwait(false);
-
-                    if (flow.TryAddClientToActiveUserList())
+                    // The id is applied and reserved before the upgrade response is sent. Afterwards a duplicate could only be
+                    // handled by dropping the connection, but now it can still be answered with an HTTP error.
+                    if (flow.TryReserveClientId(eventArgs.ClientId))
                     {
+                        // Accept the WebSocket connection
+                        await flow.AcceptWebSocketAsync(eventArgs.SubProtocol).ConfigureAwait(false);
+
                         _logger?.LogDebug("Connection upgraded, now listening on Client {clientId}", flow.Client.Id);
                         // Queued before the receive loop starts, so it is raised before the first message of this client.
                         var connectedArgs = new ClientConnectedArgs(flow.Client.Id);
@@ -393,7 +557,8 @@ namespace Jung.SimpleWebSocket
                     }
                     else
                     {
-                        _logger?.LogDebug("Error while adding Client {clientId} to active clients", flow.Client.Id);
+                        _logger?.LogDebug("Client id {clientId} is already in use, the upgrade request is answered with 409", client.Id);
+                        await flow.RejectDuplicateClientIdAsync().ConfigureAwait(false);
                     }
                 }
                 else
@@ -417,10 +582,15 @@ namespace Jung.SimpleWebSocket
             }
             finally
             {
-                // Handle disconnected client if the connection was not closed by the server
-                if (client.DisconnectOrigin != DisconnectOrigin.Local)
+                // The connection is always released, whoever ended it. Only the disconnected event depends on
+                // DisconnectOrigin, and that is raised by the receive loop.
+                try
                 {
-                    flow.HandleDisconnectedClient();
+                    flow.RemoveAndDisposeClient();
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _connectionCount);
                 }
             }
         }

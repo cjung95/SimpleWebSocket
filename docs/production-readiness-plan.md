@@ -116,7 +116,7 @@ Problems:
 
 ---
 
-## [ ] Session 5: Server lifecycle and client ids. Size: medium
+## [x] Session 5: Server lifecycle and client ids. Size: medium
 
 **Start prompt:** "Execute Session 5 of docs/production-readiness-plan.md."
 
@@ -170,7 +170,7 @@ Temp files, in [StreamBinaryToFileProcessor.cs](src/Jung.SimpleWebSocket/Message
 **Start prompt:** "Execute Session 7 of docs/production-readiness-plan.md."
 
 1. Create the WebSocket with `WebSocketCreationOptions` instead of the old overload in [WebSocketHelper.cs](src/Jung.SimpleWebSocket/Helpers/WebSocketHelper.cs). Make `KeepAliveInterval` and `KeepAliveTimeout` options; `KeepAliveTimeout` provides ping/pong dead-peer detection on .NET 10.
-2. Add a `CloseTimeout` option (default 5 s). Apply it to every `CloseAsync`: on limit violations in the receive loop, in `DisconnectAsync`, `CloseConnectionAsync` and shutdown. On timeout, abort and dispose.
+2. Add a `CloseTimeout` option (default 5 s). Apply it to every `CloseAsync`: on limit violations in the receive loop, in `DisconnectAsync`, `CloseConnectionAsync` and shutdown. On timeout, abort and dispose. (Session 5 already added a server-only `ShutdownTimeout`, default 5 s, used by `ShutdownServerAsync`. Fold it into `CloseTimeout` or keep both. `SimpleWebSocketServer.CloseClientConnectionAsync` still has no timeout.)
 3. Add an `AllowedOrigins` server option, checked in the handshake; requests from other origins get 403. Leave it empty by default, and document it for browser scenarios.
 4. Review `DisconnectOrigin` for keep-alive timeouts. Make the field `volatile`, or set it through `Interlocked`.
 5. Tests:

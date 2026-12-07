@@ -1,13 +1,13 @@
 // This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
+using Jung.SimpleWebSocket.Contracts;
 using Jung.SimpleWebSocket.Delegates;
 using Jung.SimpleWebSocket.Exceptions;
 using Jung.SimpleWebSocket.Models;
 using Jung.SimpleWebSocket.Models.EventArguments;
 using Jung.SimpleWebSocket.Utility;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 
 namespace Jung.SimpleWebSocket.Flows
@@ -49,11 +49,6 @@ namespace Jung.SimpleWebSocket.Flows
         /// Represents an internal utility for raising asynchronous events.
         /// </summary>
         private readonly AsyncEventRaiser _asyncEventRaiser = new(logger);
-
-        /// <summary>
-        /// Gets the active clients of the server.
-        /// </summary>
-        private readonly ConcurrentDictionary<string, WebSocketServerClient> _activeClients = server.ActiveClients;
 
         /// <summary>
         /// Gets the logger of the server.
@@ -172,11 +167,15 @@ namespace Jung.SimpleWebSocket.Flows
         }
 
         /// <summary>
-        /// Handles the disconnected client.
+        /// Removes the client from the active clients and releases its connection.
         /// </summary>
-        internal void HandleDisconnectedClient()
+        /// <remarks>
+        /// This runs whenever the handling of a connection ends, whoever ended it. It is safe to call for a client that never made it into
+        /// the active clients, for example a rejected one. It never removes a different client that has the same id.
+        /// </remarks>
+        internal void RemoveAndDisposeClient()
         {
-            _activeClients.TryRemove(Client.Id, out _);
+            server.RemoveClient(Client);
             Client.Dispose();
 
             _logger?.LogDebug("Client {clientId} is removed.", Client.Id);
@@ -196,12 +195,78 @@ namespace Jung.SimpleWebSocket.Flows
         }
 
         /// <summary>
-        /// Tries to add the client to the active user list.
+        /// Gives the client the id chosen in the upgrade event and adds it to the active clients.
         /// </summary>
-        /// <returns>True if the client was added to the active user list. False if the client is already connected.</returns>
-        internal bool TryAddClientToActiveUserList()
+        /// <remarks>
+        /// This happens before the upgrade response is sent, so a duplicate id can still be answered with an HTTP error.
+        /// </remarks>
+        /// <param name="clientId">The id the client should get.</param>
+        /// <returns><c>true</c> if the client was added to the active clients. <c>false</c> if another client already uses the id.</returns>
+        internal bool TryReserveClientId(string clientId)
         {
-            return _activeClients.TryAdd(Client.Id, Client);
+            if (!string.Equals(Client.Id, clientId, StringComparison.Ordinal))
+            {
+                Client.UpdateId(clientId);
+            }
+            return server.TryAddClient(Client);
+        }
+
+        /// <summary>
+        /// Rejects the upgrade request with <c>409 Conflict</c>, because another client already uses the requested id.
+        /// </summary>
+        internal Task RejectDuplicateClientIdAsync()
+        {
+            var response = new WebContext
+            {
+                StatusCode = System.Net.HttpStatusCode.Conflict,
+                BodyContent = "A client with this id is already connected."
+            };
+            return RejectWebSocketAsync(response);
+        }
+
+        /// <summary>
+        /// Answers a connection that exceeds <see cref="Models.SimpleWebSocketServerOptions.MaxConnections"/> with <c>503 Service Unavailable</c>.
+        /// </summary>
+        /// <remarks>
+        /// The request is not parsed. It is read and discarded for a short time, so closing the socket does not reset the connection
+        /// before the peer has read the response. Failures are ignored, because the connection is closed afterwards anyway.
+        /// </remarks>
+        /// <param name="connection">The connection to answer.</param>
+        /// <param name="logger">The logger to log messages.</param>
+        /// <param name="cancellationToken">The cancellation token of the server.</param>
+        internal static async Task RejectConnectionLimitAsync(ITcpClient connection, ILogger? logger, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                cts.CancelAfter(TimeSpan.FromSeconds(1));
+
+                var stream = connection.GetStream();
+                var response = new WebContext
+                {
+                    StatusCode = System.Net.HttpStatusCode.ServiceUnavailable,
+                    BodyContent = "The server has reached its maximum number of connections."
+                };
+                await new WebSocketUpgradeHandler(stream).RejectWebSocketAsync(response, cts.Token).ConfigureAwait(false);
+
+                // Read what the peer sent, until it closes the connection or the time is up.
+                var discard = new byte[1024];
+                var discarded = 0;
+                while (discarded < 16 * 1024)
+                {
+                    var read = await stream.ReadAsync(discard, cts.Token).ConfigureAwait(false);
+                    if (read == 0) break;
+                    discarded += read;
+                }
+            }
+            catch (Exception exception)
+            {
+                logger?.LogDebug(exception, "Could not complete the 503 response.");
+            }
+            finally
+            {
+                connection.Dispose();
+            }
         }
 
         /// <summary>

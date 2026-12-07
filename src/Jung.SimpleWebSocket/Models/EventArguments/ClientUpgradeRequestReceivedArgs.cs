@@ -14,6 +14,26 @@ namespace Jung.SimpleWebSocket.Models.EventArguments;
 public record ClientUpgradeRequestReceivedArgs(WebSocketServerClient Client, WebContext WebContext, ILogger? Logger)
 {
     private WebContext? _responseContext;
+    private string _clientId = Client.Id;
+
+    /// <summary>
+    /// Gets or sets the id the client gets when the request is accepted. It defaults to the generated id of <see cref="Client"/>.
+    /// </summary>
+    /// <remarks>
+    /// Any string that is not empty or white space can be used, for example a user name. The id is applied and reserved before the
+    /// upgrade response is sent. If another client already uses it, the request is answered with <c>409 Conflict</c> and no
+    /// connection is established. Setting an invalid id throws an <see cref="ArgumentException"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The value is <c>null</c>, empty or consists only of white space.</exception>
+    public string ClientId
+    {
+        get => _clientId;
+        set
+        {
+            WebSocketServerClient.ValidateId(value, nameof(value));
+            _clientId = value;
+        }
+    }
 
     /// <summary>
     /// Gets or sets a value indicating whether the upgrade request should be Accepted. Default is true.

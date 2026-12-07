@@ -107,8 +107,14 @@ public interface IWebSocketServer : IDisposable
     /// <summary>
     /// Changes the id of a client. If the new id is already in use, an exception is thrown.
     /// </summary>
+    /// <remarks>
+    /// Any string that is not empty or white space is a valid id. If the call fails, the client keeps its old id and stays connected.
+    /// To choose the id before the connection is established, set <see cref="Models.EventArguments.ClientUpgradeRequestReceivedArgs.ClientId"/>
+    /// in the upgrade event.
+    /// </remarks>
     /// <param name="client">The client to update</param>
     /// <param name="newId">The new id of the client</param>
+    /// <exception cref="ArgumentException">Throws when the new id is empty or consists only of white space</exception>
     /// <exception cref="ClientNotFoundException">Throws when the client is not found</exception>
     /// <exception cref="ClientIdAlreadyExistsException">Throws when the new id is already in use</exception>
     void ChangeClientId(WebSocketServerClient client, string newId);
