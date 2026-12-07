@@ -90,5 +90,26 @@ namespace Jung.SimpleWebSocket.Models
         /// Use <see cref="Timeout.InfiniteTimeSpan"/> to disable the timeout.
         /// </remarks>
         public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+        private int _eventQueueCapacity = 100;
+
+        /// <summary>
+        /// Maximum number of received events that wait for their handlers, per connection. Default 100.
+        /// </summary>
+        /// <remarks>
+        /// Events of one connection are raised one after another, in the order they were received. While the queue is full, the
+        /// connection stops reading from the socket until a handler has finished (backpressure). A handler must therefore not block
+        /// synchronously on something that needs the connection to read, such as a disconnect.
+        /// </remarks>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is less than 1.</exception>
+        public int EventQueueCapacity
+        {
+            get => _eventQueueCapacity;
+            set
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(value, 1);
+                _eventQueueCapacity = value;
+            }
+        }
     }
 }

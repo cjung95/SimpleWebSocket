@@ -94,7 +94,7 @@ Files: [WebContext.cs](src/Jung.SimpleWebSocket/Models/WebContext.cs), [WebSocke
 
 ---
 
-## [ ] Session 4: Ordered event delivery and send serialisation. Size: large
+## [x] Session 4: Ordered event delivery and send serialisation. Size: large
 
 **Start prompt:** "Execute Session 4 of docs/production-readiness-plan.md."
 

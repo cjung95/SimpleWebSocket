@@ -57,6 +57,20 @@ namespace Jung.SimpleWebSocket
         /// </summary>
         protected readonly ILogger? _logger;
 
+        /// <summary>
+        /// Serializes sends, so the frames of a multi-frame message are never interleaved with other messages.
+        /// </summary>
+        /// <remarks>
+        /// The semaphore is intentionally not disposed. It holds no wait handle unless one is requested, and a disposed semaphore would
+        /// throw in a send that is still waiting.
+        /// </remarks>
+        private readonly SemaphoreSlim _sendLock = new(1, 1);
+
+        /// <summary>
+        /// The ordered event queue of the current connection.
+        /// </summary>
+        private volatile ConnectionEventQueue? _eventQueue;
+
         /// <inheritdoc/>
         public DisconnectOrigin DisconnectOrigin { get; protected set; } = DisconnectOrigin.Unknown;
 
@@ -90,6 +104,22 @@ namespace Jung.SimpleWebSocket
         {
             ArgumentNullException.ThrowIfNull(webSocket);
             WebSocket = webSocket;
+
+            // Every connection gets its own queue. A queue of a previous connection still runs its remaining items.
+            var previous = Interlocked.Exchange(ref _eventQueue, new ConnectionEventQueue(_options.EventQueueCapacity, _logger));
+            previous?.Complete();
+        }
+
+        /// <summary>
+        /// Adds an event to the ordered queue of this connection. Waits while the queue is full.
+        /// </summary>
+        /// <param name="raise">The action that raises the event.</param>
+        /// <param name="cancellationToken">A token to cancel waiting for free capacity.</param>
+        /// <returns>A task that completes when the event is queued.</returns>
+        internal ValueTask EnqueueEventAsync(Action raise, CancellationToken cancellationToken)
+        {
+            var queue = _eventQueue;
+            return queue == null ? ValueTask.CompletedTask : queue.EnqueueAsync(raise, cancellationToken);
         }
 
         private protected async Task SendDataAsync(byte[] data, WebSocketMessageType messageType = WebSocketMessageType.Binary, CancellationToken? cancellationToken = null)
@@ -97,11 +127,19 @@ namespace Jung.SimpleWebSocket
             EnsureWebSocketInitialized();
 
             cancellationToken ??= CancellationToken.None;
-            var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
 
             try
             {
-                await WebSocket.SendAsync(data.AsMemory(), messageType, true, linkedTokenSource.Token).ConfigureAwait(false);
+                await _sendLock.WaitAsync(linkedTokenSource.Token).ConfigureAwait(false);
+                try
+                {
+                    await WebSocket.SendAsync(data.AsMemory(), messageType, true, linkedTokenSource.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _sendLock.Release();
+                }
                 _logger?.LogDebug("{MessageType} message sent, length: {length} bytes", Enum.GetName(messageType), data.Length);
             }
             catch (Exception exception)
@@ -116,11 +154,16 @@ namespace Jung.SimpleWebSocket
             EnsureWebSocketInitialized();
 
             cancellationToken ??= CancellationToken.None;
-            var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
 
             byte[] buffer = ArrayPool<byte>.Shared.Rent(sendFileBufferSize);
+            var lockTaken = false;
             try
             {
+                // The lock covers all frames of the file, so no other message is sent in between.
+                await _sendLock.WaitAsync(linkedTokenSource.Token).ConfigureAwait(false);
+                lockTaken = true;
+
                 using var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read);
                 int bytesRead;
                 bool endOfMessage = false;
@@ -145,6 +188,7 @@ namespace Jung.SimpleWebSocket
             }
             finally
             {
+                if (lockTaken) _sendLock.Release();
                 ArrayPool<byte>.Shared.Return(buffer);
             }
         }
@@ -165,6 +209,7 @@ namespace Jung.SimpleWebSocket
             var maxTextBytes = _options.MaxTextBytes;
             var maxMessageBytes = _options.MaxMessageBytes;
             IBinaryMessageProcessor? binaryMessageProcessor = null;
+            var eventQueue = _eventQueue;
 
             try
             {
@@ -257,8 +302,8 @@ namespace Jung.SimpleWebSocket
                     if (result.MessageType == WebSocketMessageType.Text && textBuilder != null)
                     {
                         var receivedMessage = textBuilder.ToString();
-                        _logger?.LogDebug("Message received: {message}", receivedMessage);
-                        _messageDispatcher.Dispatch(this, new TextReceivedMessage(receivedMessage));
+                        _logger?.LogDebug("Text message received, length: {length} chars", receivedMessage.Length);
+                        await _messageDispatcher.DispatchAsync(this, new TextReceivedMessage(receivedMessage), cancellationToken).ConfigureAwait(false);
                     }
                     else if (result.MessageType == WebSocketMessageType.Binary && binaryMessageProcessor != null)
                     {
@@ -309,10 +354,21 @@ namespace Jung.SimpleWebSocket
             {
                 ArrayPool<byte>.Shared.Return(buffer);
 
-                // If the connection was not closed by us, notify about the closed connection
-                if (DisconnectOrigin != DisconnectOrigin.Local)
+                // From here on the queue accepts items without a capacity limit, so the final event can not block.
+                eventQueue?.BeginClose();
+                try
                 {
-                    _messageDispatcher.Dispatch(this, new ConnectionClosedMessage(closeStatusDescription));
+                    // If the connection was not closed by us, notify about the closed connection.
+                    // It is queued behind all other events, so it is always the last one.
+                    if (DisconnectOrigin != DisconnectOrigin.Local)
+                    {
+                        await _messageDispatcher.DispatchAsync(this, new ConnectionClosedMessage(closeStatusDescription), CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    // The consumer raises everything that is still queued and then stops.
+                    eventQueue?.Complete();
                 }
             }
         }
@@ -356,6 +412,7 @@ namespace Jung.SimpleWebSocket
                 try
                 {
                     _cancellationTokenSource?.Cancel();
+                    _eventQueue?.Complete();
                     WebSocket?.Dispose();
                     WebSocket = null;
                 }

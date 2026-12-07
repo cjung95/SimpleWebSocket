@@ -151,32 +151,30 @@ namespace Jung.SimpleWebSocket
         private void RegisterDispatcherHandlers()
         {
 
-            _messageDispatcher.RegisterHandler<TextReceivedMessage>((client, message) =>
+            // The handlers only queue the event on the queue of the sending client (the dispatcher is shared by all clients).
+            // The queue raises it later, in order.
+            _messageDispatcher.RegisterHandler<TextReceivedMessage>((client, message, token) =>
             {
-                var clientId = GetClientId(client);
-                _asyncEventRaiser.RaiseAsyncInNewTask(MessageReceived, this, new ClientMessageReceivedArgs(message.ReceivedMessage, clientId), _cancellationTokenSource.Token);
+                var args = new ClientMessageReceivedArgs(message.ReceivedMessage, GetClientId(client));
+                return client.EnqueueEventAsync(() => _asyncEventRaiser.Raise(MessageReceived, this, args), token);
             });
 
-            _messageDispatcher.RegisterHandler<BinaryReceivedMessage>((client, message) =>
+            _messageDispatcher.RegisterHandler<BinaryReceivedMessage>((client, message, token) =>
             {
-                var clientId = GetClientId(client);
-                _asyncEventRaiser.RaiseAsyncInNewTask(BinaryMessageReceived, this, new ClientBinaryMessageReceivedArgs(message.ReceivedData, clientId), _cancellationTokenSource.Token);
+                var args = new ClientBinaryMessageReceivedArgs(message.ReceivedData, GetClientId(client));
+                return client.EnqueueEventAsync(() => _asyncEventRaiser.Raise(BinaryMessageReceived, this, args), token);
             });
 
-            _messageDispatcher.RegisterHandler<ConnectionClosedMessage>((client, message) =>
+            _messageDispatcher.RegisterHandler<ConnectionClosedMessage>((client, message, token) =>
             {
-                var id = GetClientId(client);
-                _asyncEventRaiser.RaiseAsyncInNewTask(ClientDisconnected, this, new ClientDisconnectedArgs(message.CloseStatusDescription, (WebSocketServerClient)client), _cancellationTokenSource.Token);
+                var args = new ClientDisconnectedArgs(message.CloseStatusDescription, (WebSocketServerClient)client);
+                return client.EnqueueEventAsync(() => _asyncEventRaiser.Raise(ClientDisconnected, this, args), token);
             });
 
-            _messageDispatcher.RegisterHandler<BinaryMessageSavedMessage>((client, message) =>
+            _messageDispatcher.RegisterHandler<BinaryMessageSavedMessage>((client, message, token) =>
             {
-                var id = GetClientId(client);
-                _asyncEventRaiser.RaiseAsyncInNewTask(
-                           BinaryMessageSaved,
-                           this,
-                           new ClientBinaryMessageSavedArgs(message.FileStream, message.Length, message.TempFilePath, message.Cleanup, id),
-                          _cancellationTokenSource.Token);
+                var args = new ClientBinaryMessageSavedArgs(message.FileStream, message.Length, message.TempFilePath, message.Cleanup, GetClientId(client));
+                return client.EnqueueEventAsync(() => _asyncEventRaiser.Raise(BinaryMessageSaved, this, args), token);
             });
 
             static string GetClientId(SimpleWebSocketBase client)
@@ -273,7 +271,7 @@ namespace Jung.SimpleWebSocket
                 return;
             }
 
-            var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
 
             _logger?.LogInformation("Shutting down server...");
 
@@ -355,7 +353,7 @@ namespace Jung.SimpleWebSocket
             ThrowIfDisposed();
             if (ActiveClients.TryRemove(client.Id, out var _))
             {
-                var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
+                using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
                 await client.CloseConnectionAsync(closeStatus, closeDescription, linkedTokenSource.Token).ConfigureAwait(false);
             }
         }
@@ -386,7 +384,9 @@ namespace Jung.SimpleWebSocket
                     if (flow.TryAddClientToActiveUserList())
                     {
                         _logger?.LogDebug("Connection upgraded, now listening on Client {clientId}", flow.Client.Id);
-                        _asyncEventRaiser.RaiseAsyncInNewTask(ClientConnected, this, new ClientConnectedArgs(flow.Client.Id), cancellationToken);
+                        // Queued before the receive loop starts, so it is raised before the first message of this client.
+                        var connectedArgs = new ClientConnectedArgs(flow.Client.Id);
+                        await client.EnqueueEventAsync(() => _asyncEventRaiser.Raise(ClientConnected, this, connectedArgs), cancellationToken).ConfigureAwait(false);
 
                         // Start listening for messages
                         await client.ProcessWebSocketMessagesAsync(cancellationToken).ConfigureAwait(false);

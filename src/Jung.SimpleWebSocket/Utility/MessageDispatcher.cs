@@ -12,31 +12,32 @@ namespace Jung.SimpleWebSocket.Utility
     /// </summary>
     internal class MessageDispatcher : IMessageDispatcher
     {
-        private readonly Dictionary<Type, Action<SimpleWebSocketBase, MessageBase>> _handlers = [];
+        private readonly Dictionary<Type, Func<SimpleWebSocketBase, MessageBase, CancellationToken, ValueTask>> _handlers = [];
 
         /// <inheritdoc/>
         /// <exception cref="ArgumentNullException">Thrown if the handler is null.</exception>"
-        public void RegisterHandler<T>(Action<SimpleWebSocketBase, T> handler) where T : MessageBase
+        public void RegisterHandler<T>(Func<SimpleWebSocketBase, T, CancellationToken, ValueTask> handler) where T : MessageBase
         {
             ArgumentNullException.ThrowIfNull(handler);
 
-            // Wrap the handler so it matches Action<SimpleWebSocketBase, MessageBase>
-            _handlers[typeof(T)] = (sender, message) => handler(sender, (T)message);
+            // Wrap the handler so it matches Func<SimpleWebSocketBase, MessageBase, CancellationToken, ValueTask>
+            _handlers[typeof(T)] = (sender, message, token) => handler(sender, (T)message, token);
         }
 
         /// <inheritdoc/>
-        public void Dispatch(SimpleWebSocketBase sender, MessageBase message)
+        public ValueTask DispatchAsync(SimpleWebSocketBase sender, MessageBase message, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(message);
 
             if (_handlers.TryGetValue(message.GetType(), out var handler))
             {
-                handler.Invoke(sender, message);
+                return handler.Invoke(sender, message, cancellationToken);
             }
             else
             {
                 // No handler registered for this message type
                 Debug.Fail($"No handler registered for message type {message.GetType().Name}");
+                return ValueTask.CompletedTask;
             }
         }
     }

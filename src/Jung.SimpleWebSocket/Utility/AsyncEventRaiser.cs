@@ -82,43 +82,33 @@ namespace Jung.SimpleWebSocket.Utility
         }
 
         /// <summary>
-        /// Helper method to raise an Event in a new Task.
+        /// Helper method to raise an event synchronously. Exceptions of the handlers are logged, so one failing handler does not stop the others.
         /// </summary>
+        /// <remarks>
+        /// This is called by the consumer of the connection's event queue, so events of one connection are raised one after another.
+        /// </remarks>
         /// <typeparam name="TEventArgs">The type of the event arguments.</typeparam>
         /// <param name="event">The event handler</param>
         /// <param name="sender">The sender of the event.</param>
         /// <param name="e">The event arguments.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
         /// <param name="eventName">Name of the parameter <paramref name="event"/>. Supplied automatically by the compiler</param>
-        /// <returns>A task that represents the asynchronous operation.</returns>
-        internal void RaiseAsyncInNewTask<TEventArgs>(EventHandler<TEventArgs>? @event, object sender, TEventArgs e, CancellationToken cancellationToken, [CallerArgumentExpression(nameof(@event))] string? eventName = null) where TEventArgs : class
+        internal void Raise<TEventArgs>(EventHandler<TEventArgs>? @event, object sender, TEventArgs e, [CallerArgumentExpression(nameof(@event))] string? eventName = null) where TEventArgs : class
         {
             if (@event == null) return;
 
-            // We check the cancellation token here and do not pass it to the Task, because the task starts delayed 
-            // if we are not debugging it (yes - it is handled differently while debugging, i had to learn this the hard way).
-            // In this case the task should run even if the CT is cancelled.
-            // Otherwise the Disconnected event of the socket client is only raised sporadically (race condition)
-            if (cancellationToken.IsCancellationRequested) return;
-
             _logger?.LogDebug("Raise event \"{EventName}\".", eventName);
 
-            var invocationList = @event.GetInvocationList();
-            Task.Run(() =>
+            foreach (var handler in @event.GetInvocationList())
             {
                 try
                 {
-                    foreach (var handler in invocationList)
-                    {
-                        var handle = (EventHandler<TEventArgs>)handler;
-                        handle(sender, e);
-                    }
+                    ((EventHandler<TEventArgs>)handler)(sender, e);
                 }
                 catch (Exception ex)
                 {
-                    _logger?.LogError(ex, "Error in \"{EventName}\" event handlers.", eventName);
+                    _logger?.LogError(ex, "Error in \"{EventName}\" event handler.", eventName);
                 }
-            }, CancellationToken.None);
+            }
         }
     }
 }

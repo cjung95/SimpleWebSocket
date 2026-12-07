@@ -96,19 +96,30 @@ namespace Jung.SimpleWebSocket
         /// </summary>
         private void InitializeMessageDispatcher()
         {
-            _messageDispatcher.RegisterHandler<BinaryMessageSavedMessage>((_, message) =>
-                _asyncEventRaiser.RaiseAsyncInNewTask(BinaryMessageSaved, this, new BinaryMessageSavedArgs(message.FileStream, message.Length, message.TempFilePath, message.Cleanup), _cancellationTokenSource.Token));
-
-            _messageDispatcher.RegisterHandler<BinaryReceivedMessage>((_, message) =>
-                _asyncEventRaiser.RaiseAsyncInNewTask(BinaryMessageReceived, this, new BinaryMessageReceivedArgs(message.ReceivedData), _cancellationTokenSource.Token));
-
-            _messageDispatcher.RegisterHandler<ConnectionClosedMessage>((_, message) =>
+            // The handlers only queue the event. The queue of the connection raises it later, in order.
+            _messageDispatcher.RegisterHandler<BinaryMessageSavedMessage>((sender, message, token) =>
             {
-                _asyncEventRaiser.RaiseAsyncInNewTask(Disconnected, this, new DisconnectedArgs(message.CloseStatusDescription ?? string.Empty), _cancellationTokenSource.Token);
+                var args = new BinaryMessageSavedArgs(message.FileStream, message.Length, message.TempFilePath, message.Cleanup);
+                return sender.EnqueueEventAsync(() => _asyncEventRaiser.Raise(BinaryMessageSaved, this, args), token);
             });
 
-            _messageDispatcher.RegisterHandler<TextReceivedMessage>((_, message) =>
-                _asyncEventRaiser.RaiseAsyncInNewTask(MessageReceived, this, new MessageReceivedArgs(message.ReceivedMessage), _cancellationTokenSource.Token));
+            _messageDispatcher.RegisterHandler<BinaryReceivedMessage>((sender, message, token) =>
+            {
+                var args = new BinaryMessageReceivedArgs(message.ReceivedData);
+                return sender.EnqueueEventAsync(() => _asyncEventRaiser.Raise(BinaryMessageReceived, this, args), token);
+            });
+
+            _messageDispatcher.RegisterHandler<ConnectionClosedMessage>((sender, message, token) =>
+            {
+                var args = new DisconnectedArgs(message.CloseStatusDescription ?? string.Empty);
+                return sender.EnqueueEventAsync(() => _asyncEventRaiser.Raise(Disconnected, this, args), token);
+            });
+
+            _messageDispatcher.RegisterHandler<TextReceivedMessage>((sender, message, token) =>
+            {
+                var args = new MessageReceivedArgs(message.ReceivedMessage);
+                return sender.EnqueueEventAsync(() => _asyncEventRaiser.Raise(MessageReceived, this, args), token);
+            });
         }
 
         /// <summary>
@@ -199,8 +210,7 @@ namespace Jung.SimpleWebSocket
                 return;
             }
 
-            var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
-
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
 
             if (WebSocket != null && (WebSocket.State == WebSocketState.Open || WebSocket.State == WebSocketState.CloseReceived))
             {

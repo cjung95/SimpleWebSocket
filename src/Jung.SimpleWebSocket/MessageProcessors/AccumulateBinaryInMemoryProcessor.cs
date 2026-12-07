@@ -20,7 +20,7 @@ namespace Jung.SimpleWebSocket.MessageProcessors
             return Task.CompletedTask;
         }
 
-        public Task CompleteMessageAsync(SimpleWebSocketBase webSocketBase, CancellationToken cancellationToken)
+        public async Task CompleteMessageAsync(SimpleWebSocketBase webSocketBase, CancellationToken cancellationToken)
         {
             if (_binaryStream == null)
             {
@@ -33,8 +33,7 @@ namespace Jung.SimpleWebSocket.MessageProcessors
             // Dispose the MemoryStream so its internal buffer can be collected sooner.
             _binaryStream.Dispose();
 
-            _messageDispatcher.Dispatch(webSocketBase, new BinaryReceivedMessage(bytes));
-            return Task.CompletedTask;
+            await _messageDispatcher.DispatchAsync(webSocketBase, new BinaryReceivedMessage(bytes), cancellationToken).ConfigureAwait(false);
         }
     }
 }

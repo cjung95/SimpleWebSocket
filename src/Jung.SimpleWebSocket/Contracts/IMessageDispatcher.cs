@@ -14,8 +14,8 @@ namespace Jung.SimpleWebSocket.Contracts
         /// Registers a handler for a specific message type.
         /// </summary>
         /// <typeparam name="T">The type of message to handle.</typeparam>
-        /// <param name="handler">The handler action to register.</param>
-        void RegisterHandler<T>(Action<SimpleWebSocketBase, T> handler) where T : MessageBase;
+        /// <param name="handler">The handler to register.</param>
+        void RegisterHandler<T>(Func<SimpleWebSocketBase, T, CancellationToken, ValueTask> handler) where T : MessageBase;
 
 
         /// <summary>
@@ -23,6 +23,8 @@ namespace Jung.SimpleWebSocket.Contracts
         /// </summary>
         /// <param name="sender">The sender of the message.</param>
         /// <param name="message">The message to send.</param>
-        void Dispatch(SimpleWebSocketBase sender, MessageBase message);
+        /// <param name="cancellationToken">A token to cancel waiting for free capacity in the event queue.</param>
+        /// <returns>A task that completes when the handler is done.</returns>
+        ValueTask DispatchAsync(SimpleWebSocketBase sender, MessageBase message, CancellationToken cancellationToken);
     }
 }

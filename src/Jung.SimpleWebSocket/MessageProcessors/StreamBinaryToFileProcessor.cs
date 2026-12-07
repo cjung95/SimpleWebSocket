@@ -66,7 +66,7 @@ namespace Jung.SimpleWebSocket.MessageProcessors
                     return ValueTask.FromException(ex);
                 }
             }
-            _messageDispatcher.Dispatch(webSocketBase, new BinaryMessageSavedMessage(_fileStream, length, _tempFilePath, cleanup));
+            await _messageDispatcher.DispatchAsync(webSocketBase, new BinaryMessageSavedMessage(_fileStream, length, _tempFilePath, cleanup), cancellationToken).ConfigureAwait(false);
         }
     }
 }
