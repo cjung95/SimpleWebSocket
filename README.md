@@ -5,10 +5,6 @@ It is built on top of the `System.Net.WebSockets` namespace and provides a simpl
 By using a TcpListener and TcpClient, Jung.SimpleWebSocket is able to handle WebSocket connections without the need for a full-fledged HTTP server.
 You also don't need admin rights to run the server.
 
-## Status
-
-Version 3.0.0 is in preparation and has not been published yet. See [CHANGELOG.md](./CHANGELOG.md) for the changes and breaking changes since the earlier pre-release builds.
-
 ## Usage
 
 Events of one connection are raised one after another, in the order the messages arrived. The disconnect event is always the last one. Each connection queues at most `EventQueueCapacity` events (default 100). When the queue is full, reading pauses until a handler finishes, so a slow handler slows the connection down. Do not block a handler synchronously on a disconnect or close of the same connection.

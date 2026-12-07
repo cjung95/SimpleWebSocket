@@ -8,7 +8,7 @@ Jung.SimpleWebSocket is a .NET 10 library (published as a NuGet package) for Web
 
 ## Commands
 
-CI (`.github/workflows/dotnet.yml`) runs restore, build and test (Release) on .NET 10, then packs the library and uploads the `.nupkg`/`.snupkg` as the `nuget-package` artifact. Only a tag `v*` (for example `v3.0.0`) starts the `publish` job, which checks that the tag matches the package version (so a `3.0.0-SNAPSHOT` build can never be pushed) and pushes to NuGet.org with the secret `NUGET_API_KEY`. Locally:
+CI (`.github/workflows/dotnet.yml`) runs restore, build and test (Release) on .NET 10, then packs the library and uploads the `.nupkg`/`.snupkg` as the `nuget-package` artifact. Only a tag `v*` (for example `v3.0.0`) starts the `publish` job, which checks that the tag matches the package version (so a build with another version, for example a `-SNAPSHOT`, can never be pushed) and pushes to NuGet.org with the secret `NUGET_API_KEY`. Locally:
 
 ```bash
 dotnet restore
