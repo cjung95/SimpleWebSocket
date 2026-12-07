@@ -97,6 +97,10 @@ public interface IWebSocketServer : IDisposable
     /// </summary>
     /// <remarks>
     /// The server can be restarted by calling the <see cref="Start(CancellationToken)"/> method again.
+    /// <para>
+    /// All clients are closed in parallel. A client that does not answer the close frame within
+    /// <see cref="Models.SimpleWebSocketBaseOptions.CloseTimeout"/> is aborted. Every client is disposed afterwards.
+    /// </para>
     /// </remarks>
     /// <param name="closeStatus">The WebSocket close status.</param>
     /// <param name="closeDescription">The close description.</param>
@@ -124,7 +128,8 @@ public interface IWebSocketServer : IDisposable
     /// </summary>
     /// <remarks>This method removes the specified client from the active clients list and initiates
     /// an asynchronous operation to close the connection. If the client is not found in the active clients list, no
-    /// action is taken.</remarks>
+    /// action is taken. A client that does not answer the close frame within <see cref="Models.SimpleWebSocketBaseOptions.CloseTimeout"/>
+    /// is aborted; the call then returns normally.</remarks>
     /// <param name="client">The WebSocket client whose connection is to be closed. Cannot be null.</param>
     /// <param name="closeStatus">The status code indicating the reason for closing the connection. Defaults to <see
     /// cref="WebSocketCloseStatus.NormalClosure"/>.</param>

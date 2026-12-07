@@ -71,8 +71,105 @@ namespace Jung.SimpleWebSocket
         /// </summary>
         private volatile ConnectionEventQueue? _eventQueue;
 
+        /// <summary>
+        /// The backing field of <see cref="DisconnectOrigin"/>. It is written by the receive loop and by the thread that closes the connection,
+        /// so every access goes through <see cref="Volatile"/> or <see cref="Interlocked"/>.
+        /// </summary>
+        private int _disconnectOrigin = (int)DisconnectOrigin.Unknown;
+
         /// <inheritdoc/>
-        public DisconnectOrigin DisconnectOrigin { get; protected set; } = DisconnectOrigin.Unknown;
+        public DisconnectOrigin DisconnectOrigin
+        {
+            get => (DisconnectOrigin)Volatile.Read(ref _disconnectOrigin);
+            protected set => Volatile.Write(ref _disconnectOrigin, (int)value);
+        }
+
+        /// <summary>
+        /// Records why the connection ended, unless the close was started locally. A local close wins, because the disconnected event is
+        /// only raised for a connection that was not closed on purpose. The follow-up failures of such a close (an aborted socket, a
+        /// canceled read) are no new reason.
+        /// </summary>
+        /// <param name="origin">The origin to record.</param>
+        private void SetDisconnectOriginUnlessLocal(DisconnectOrigin origin)
+        {
+            int current;
+            do
+            {
+                current = Volatile.Read(ref _disconnectOrigin);
+                if (current == (int)DisconnectOrigin.Local)
+                {
+                    return;
+                }
+            }
+            while (Interlocked.CompareExchange(ref _disconnectOrigin, (int)origin, current) != current);
+        }
+
+        /// <summary>
+        /// Closes the WebSocket within <see cref="SimpleWebSocketBaseOptions.CloseTimeout"/>. A peer that does not complete the close handshake
+        /// in time is aborted; the receive loop of the connection then ends and releases the connection.
+        /// </summary>
+        /// <param name="webSocket">The WebSocket to close.</param>
+        /// <param name="closeStatus">The close status to send.</param>
+        /// <param name="statusDescription">The close description to send.</param>
+        /// <param name="cancellationToken">A token to cancel the close. Its cancellation is passed on, it does not count as a timeout.</param>
+        /// <returns><c>true</c> if the close handshake completed. <c>false</c> if the peer did not answer in time and the connection was aborted.</returns>
+        private protected async Task<bool> CloseWebSocketAsync(IWebSocket webSocket, WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+        {
+            var timeout = _options.CloseTimeout;
+            using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            if (timeout != Timeout.InfiniteTimeSpan)
+            {
+                timeoutSource.CancelAfter(timeout);
+            }
+
+            try
+            {
+                await webSocket.CloseAsync(closeStatus, statusDescription, timeoutSource.Token).ConfigureAwait(false);
+                return true;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutSource.IsCancellationRequested)
+            {
+                _logger?.LogWarning("The peer did not complete the close handshake within {timeout}. The connection is aborted.", timeout);
+                AbortQuietly(webSocket);
+                return false;
+            }
+            catch when (cancellationToken.IsCancellationRequested)
+            {
+                // A canceled close leaves the connection half closed. Nobody is going to finish it.
+                AbortQuietly(webSocket);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Finds the first <see cref="WebSocketException"/> in an exception and its inner exceptions, including those of an aggregate exception.
+        /// </summary>
+        private static WebSocketException? FindWebSocketException(Exception? exception)
+        {
+            switch (exception)
+            {
+                case null:
+                    return null;
+                case WebSocketException webSocketException:
+                    return webSocketException;
+                case AggregateException aggregate:
+                    return aggregate.InnerExceptions.Select(FindWebSocketException).FirstOrDefault(found => found != null);
+                default:
+                    return FindWebSocketException(exception.InnerException);
+            }
+        }
+
+        private static void AbortQuietly(IWebSocket webSocket)
+        {
+            try
+            {
+                webSocket.Abort();
+            }
+            catch
+            {
+                // The socket is already gone
+            }
+        }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="SimpleWebSocketBase"/> class.
@@ -246,9 +343,9 @@ namespace Jung.SimpleWebSocket
                             totalBytes += result.Count;
                             if (totalBytes > maxMessageBytes)
                             {
-                                DisconnectOrigin = DisconnectOrigin.ApplicationError;
+                                SetDisconnectOriginUnlessLocal(DisconnectOrigin.ApplicationError);
                                 closeStatusDescription = "Message too large";
-                                await webSocket.CloseAsync(WebSocketCloseStatus.MessageTooBig, closeStatusDescription, CancellationToken.None).ConfigureAwait(false);
+                                await CloseWebSocketAsync(webSocket, WebSocketCloseStatus.MessageTooBig, closeStatusDescription, CancellationToken.None).ConfigureAwait(false);
                                 return;
                             }
 
@@ -260,9 +357,9 @@ namespace Jung.SimpleWebSocket
                                 totalTextBytes += result.Count;
                                 if (totalTextBytes > maxTextBytes)
                                 {
-                                    DisconnectOrigin = DisconnectOrigin.ApplicationError;
+                                    SetDisconnectOriginUnlessLocal(DisconnectOrigin.ApplicationError);
                                     closeStatusDescription = "Text message too large";
-                                    await webSocket.CloseAsync(WebSocketCloseStatus.MessageTooBig, closeStatusDescription, CancellationToken.None).ConfigureAwait(false);
+                                    await CloseWebSocketAsync(webSocket, WebSocketCloseStatus.MessageTooBig, closeStatusDescription, CancellationToken.None).ConfigureAwait(false);
                                     return;
                                 }
 
@@ -299,9 +396,9 @@ namespace Jung.SimpleWebSocket
 
                         if (webSocket.State == WebSocketState.CloseReceived)
                         {
-                            DisconnectOrigin = DisconnectOrigin.Remote;
+                            SetDisconnectOriginUnlessLocal(DisconnectOrigin.Remote);
                             var closeStatus = webSocket.CloseStatus ?? WebSocketCloseStatus.NormalClosure;
-                            await webSocket.CloseAsync(closeStatus, string.Empty, CancellationToken.None).ConfigureAwait(false);
+                            await CloseWebSocketAsync(webSocket, closeStatus, string.Empty, CancellationToken.None).ConfigureAwait(false);
                         }
                         break;
                     }
@@ -321,9 +418,20 @@ namespace Jung.SimpleWebSocket
                     binaryMessageProcessor = null;
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException exception)
             {
-                // Operation was canceled, likely due to disposal or external cancellation
+                // Operation was canceled, likely due to disposal or external cancellation.
+                //
+                // One case is not a cancellation of ours: the WebSocket aborts itself, for example when the peer does not answer a keep-alive ping
+                // within KeepAliveTimeout. A pending read then fails with an OperationCanceledException ("Aborted") whose inner exception has the
+                // reason. That is a lost connection, so it must not stay "Unknown" (which would also hide the real reason from the disconnected event).
+                if (!cancellationToken.IsCancellationRequested && webSocket.State == WebSocketState.Aborted)
+                {
+                    // An origin that is already known (a local close, a violated limit) is the better reason.
+                    Interlocked.CompareExchange(ref _disconnectOrigin, (int)DisconnectOrigin.Remote, (int)DisconnectOrigin.Unknown);
+                    closeStatusDescription = FindWebSocketException(exception)?.Message ?? "The connection was aborted.";
+                    _logger?.LogWarning("The connection was aborted: {reason}", closeStatusDescription);
+                }
             }
             catch (WebSocketException webSocketException)
             {
@@ -334,26 +442,26 @@ namespace Jung.SimpleWebSocket
                 {
                     // The connection was closed by the remote host or due to network issues
                     // We consider this as remote disconnection
-                    DisconnectOrigin = DisconnectOrigin.Remote;
+                    SetDisconnectOriginUnlessLocal(DisconnectOrigin.Remote);
                     closeStatusDescription = "Connection closed prematurely by the remote host.";
                 }
                 else if (webSocketException.WebSocketErrorCode == WebSocketError.Faulted)
                 {
                     // All other errors are considered protocol errors
-                    DisconnectOrigin = DisconnectOrigin.ProtocolError;
+                    SetDisconnectOriginUnlessLocal(DisconnectOrigin.ProtocolError);
                     closeStatusDescription = webSocketException.Message;
                 }
                 else
                 {
                     // This should not happen, but just in case
-                    DisconnectOrigin = DisconnectOrigin.Unknown;
+                    SetDisconnectOriginUnlessLocal(DisconnectOrigin.Unknown);
                     closeStatusDescription = webSocketException.Message;
                 }
                 throw;
             }
             catch (Exception exception)
             {
-                DisconnectOrigin = DisconnectOrigin.ApplicationError;
+                SetDisconnectOriginUnlessLocal(DisconnectOrigin.ApplicationError);
                 closeStatusDescription = exception.Message;
                 throw;
             }

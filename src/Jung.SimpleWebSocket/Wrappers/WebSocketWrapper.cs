@@ -27,6 +27,11 @@ namespace Jung.SimpleWebSocket.Wrappers
             return webSocket.CloseAsync(closeStatus, statusDescription, cancellationToken);
         }
 
+        public void Abort()
+        {
+            webSocket.Abort();
+        }
+
         public void Dispose()
         {
             webSocket.Dispose();

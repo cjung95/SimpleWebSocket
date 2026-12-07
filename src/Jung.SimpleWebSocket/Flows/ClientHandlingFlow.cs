@@ -23,7 +23,7 @@ namespace Jung.SimpleWebSocket.Flows
     /// <param name="options">The options of the server.</param>
     /// <param name="logger">The logger to log messages</param>
     /// <param name="cancellationToken">The cancellation token of the server.</param>
-    internal class ClientHandlingFlow(SimpleWebSocketServer server, WebSocketServerClient client, SimpleWebSocketBaseOptions options, ILogger? logger, CancellationToken cancellationToken)
+    internal class ClientHandlingFlow(SimpleWebSocketServer server, WebSocketServerClient client, SimpleWebSocketServerOptions options, ILogger? logger, CancellationToken cancellationToken)
     {
         /// <summary>
         /// Gets the client associated with the flow.
@@ -87,27 +87,68 @@ namespace Jung.SimpleWebSocket.Flows
             }
             catch (WebSocketUpgradeException exception)
             {
-                await TrySendBadRequestAsync(exception.Message).ConfigureAwait(false);
+                await TrySendErrorAsync(System.Net.HttpStatusCode.BadRequest, exception.Message).ConfigureAwait(false);
                 throw;
+            }
+
+            // Answer a request from an origin that is not allowed with 403, also before any handler is involved.
+            if (!IsOriginAllowed(Request!, options.AllowedOrigins))
+            {
+                var origin = Request!.Headers["Origin"];
+                await TrySendErrorAsync(System.Net.HttpStatusCode.Forbidden, "The origin is not allowed.").ConfigureAwait(false);
+                throw new WebSocketUpgradeException($"The upgrade request was rejected, because its origin '{origin?.ReplaceLineEndings(" ")}' is not allowed.");
             }
         }
 
         /// <summary>
-        /// Tells the peer that its request is invalid. Failures are ignored, because the connection is closed afterwards anyway.
+        /// Checks the <c>Origin</c> header of a request against the allowed origins.
         /// </summary>
+        /// <param name="request">The upgrade request.</param>
+        /// <param name="allowedOrigins">The allowed origins. An empty list allows every origin.</param>
+        /// <returns><c>true</c> if there is no restriction, the request has no <c>Origin</c> header (it does not come from a browser), or the
+        /// header matches one of the allowed origins. The comparison ignores case and a trailing slash.</returns>
+        internal static bool IsOriginAllowed(WebContext request, IEnumerable<string>? allowedOrigins)
+        {
+            if (allowedOrigins == null)
+            {
+                return true;
+            }
+
+            var allowed = allowedOrigins.Where(origin => !string.IsNullOrWhiteSpace(origin)).ToList();
+            if (allowed.Count == 0)
+            {
+                return true;
+            }
+
+            var requestOrigin = request.Headers["Origin"];
+            if (string.IsNullOrWhiteSpace(requestOrigin))
+            {
+                return true;
+            }
+
+            var normalized = NormalizeOrigin(requestOrigin);
+            return allowed.Any(origin => string.Equals(NormalizeOrigin(origin), normalized, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string NormalizeOrigin(string origin) => origin.Trim().TrimEnd('/');
+
+        /// <summary>
+        /// Tells the peer that its request is refused. Failures are ignored, because the connection is closed afterwards anyway.
+        /// </summary>
+        /// <param name="statusCode">The status code of the response.</param>
         /// <param name="reason">The reason that is sent as body.</param>
-        private async Task TrySendBadRequestAsync(string reason)
+        private async Task TrySendErrorAsync(System.Net.HttpStatusCode statusCode, string reason)
         {
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
                 cts.CancelAfter(TimeSpan.FromSeconds(2));
-                var response = new WebContext { StatusCode = System.Net.HttpStatusCode.BadRequest, BodyContent = reason };
+                var response = new WebContext { StatusCode = statusCode, BodyContent = reason };
                 await _upgradeHandler!.RejectWebSocketAsync(response, cts.Token).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
-                _logger?.LogDebug(exception, "Could not send the 400 response.");
+                _logger?.LogDebug(exception, "Could not send the {statusCode} response.", (int)statusCode);
             }
         }
 
@@ -142,7 +183,7 @@ namespace Jung.SimpleWebSocket.Flows
             await _upgradeHandler!.AcceptWebSocketAsync(Request!, _responseContext, subProtocol, _cancellationToken).ConfigureAwait(false);
 
             // Use the web socket for the client
-            Client.UseWebSocket(_upgradeHandler.CreateWebSocket(isServer: true));
+            Client.UseWebSocket(_upgradeHandler.CreateWebSocket(isServer: true, options));
             Cleanup();
         }
 

@@ -186,10 +186,10 @@ namespace Jung.SimpleWebSocket.UnitTests
         }
 
         [Test]
-        public async Task Shutdown_PeerNeverAnswersClose_IsAbortedAfterShutdownTimeoutAndDisposed()
+        public async Task Shutdown_PeerNeverAnswersClose_IsAbortedAfterCloseTimeoutAndDisposed()
         {
             var listener = new TrackingTcpListener();
-            using var server = StartServer(o => o.ShutdownTimeout = TimeSpan.FromMilliseconds(300), listener);
+            using var server = StartServer(o => o.CloseTimeout = TimeSpan.FromMilliseconds(300), listener);
             var disconnectedRaised = false;
             server.ClientDisconnected += (_, _) => disconnectedRaised = true;
 
@@ -215,7 +215,7 @@ namespace Jung.SimpleWebSocket.UnitTests
         [Test]
         public async Task Shutdown_ManyClientsThatNeverAnswer_TakesAboutOneTimeoutNotOnePerClient()
         {
-            using var server = StartServer(o => o.ShutdownTimeout = TimeSpan.FromMilliseconds(500));
+            using var server = StartServer(o => o.CloseTimeout = TimeSpan.FromMilliseconds(500));
             var peers = new List<TcpClient>();
             try
             {

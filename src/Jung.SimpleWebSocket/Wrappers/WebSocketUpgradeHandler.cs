@@ -413,14 +413,13 @@ internal partial class WebSocketUpgradeHandler
     /// Creates a new <see cref="WebSocket"/> instance from the current <see cref="NetworkStream"/>.
     /// </summary>
     /// <param name="isServer">Web socket should act as server</param>
-    /// <param name="keepAliveInterval">The keep alive interval for the connection. Default is 30 seconds.</param>
+    /// <param name="options">The options that define the keep-alive ping interval and timeout of the connection.</param>
     /// <returns></returns>
-    internal IWebSocket CreateWebSocket(bool isServer, TimeSpan? keepAliveInterval = null)
+    internal IWebSocket CreateWebSocket(bool isServer, SimpleWebSocketBaseOptions options)
     {
-        keepAliveInterval ??= TimeSpan.FromSeconds(30);
         Stream stream = _leftover.IsEmpty ? _networkStream.Stream : new PrefixedStream(_leftover, _networkStream.Stream);
         _leftover = ReadOnlyMemory<byte>.Empty;
-        return _webSocketHelper.CreateFromStream(stream, isServer, _acceptedProtocol, keepAliveInterval.Value);
+        return _webSocketHelper.CreateFromStream(stream, isServer, _acceptedProtocol, options.KeepAliveInterval, options.KeepAliveTimeout);
     }
 
     internal async Task RejectWebSocketAsync(WebContext response, CancellationToken cancellationToken)

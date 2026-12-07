@@ -288,7 +288,8 @@ namespace Jung.SimpleWebSocket
                     {
                         _logger?.LogInformation("Disconnecting from Server");
                         DisconnectOrigin = DisconnectOrigin.Local;
-                        await webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, closingStatusDescription, linkedTokenSource.Token).ConfigureAwait(false);
+                        // A server that does not answer the close frame within CloseTimeout is aborted. The receive loop then ends and releases the connection.
+                        await CloseWebSocketAsync(webSocket, WebSocketCloseStatus.NormalClosure, closingStatusDescription, linkedTokenSource.Token).ConfigureAwait(false);
                     }
                     catch (Exception exception)
                     {
@@ -337,7 +338,7 @@ namespace Jung.SimpleWebSocket
             var response = await socketWrapper.AwaitResponseAsync(_options.MaxHandshakeHeaderBytes, cancellationToken).ConfigureAwait(false);
             WebSocketUpgradeHandler.ValidateUpgradeResponse(response, requestContext);
 
-            var webSocket = socketWrapper.CreateWebSocket(isServer: false);
+            var webSocket = socketWrapper.CreateWebSocket(isServer: false, _options);
             connection.WebSocket = webSocket;
             UseWebSocket(webSocket);
         }

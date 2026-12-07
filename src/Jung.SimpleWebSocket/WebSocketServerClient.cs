@@ -160,12 +160,19 @@ namespace Jung.SimpleWebSocket
             base.Dispose(disposing);
         }
 
+        /// <summary>
+        /// Closes the connection. A peer that does not answer the close frame within <see cref="SimpleWebSocketBaseOptions.CloseTimeout"/> is aborted.
+        /// </summary>
+        /// <param name="closeStatus">The close status to send.</param>
+        /// <param name="statusDescription">The close description to send.</param>
+        /// <param name="cancellationToken">A token to cancel the close.</param>
         internal async Task CloseConnectionAsync(WebSocketCloseStatus closeStatus, string statusDescription, CancellationToken cancellationToken)
         {
             DisconnectOrigin = DisconnectOrigin.Local;
-            if (WebSocket != null && WebSocket.State == WebSocketState.Open)
+            var webSocket = WebSocket;
+            if (webSocket != null && webSocket.State == WebSocketState.Open)
             {
-                await WebSocket.CloseAsync(closeStatus, statusDescription, cancellationToken).ConfigureAwait(false);
+                await CloseWebSocketAsync(webSocket, closeStatus, statusDescription, cancellationToken).ConfigureAwait(false);
             }
         }
     }

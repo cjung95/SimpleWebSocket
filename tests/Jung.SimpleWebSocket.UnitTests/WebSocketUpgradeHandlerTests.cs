@@ -241,18 +241,35 @@ namespace Jung.SimpleWebSocket.UnitTests
             var innerStream = new MemoryStream([0x99]);
             _mockNetworkStream.SetupGet(ns => ns.Stream).Returns(innerStream);
             _mockWebSocketHelper
-                .Setup(h => h.CreateFromStream(It.IsAny<Stream>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<TimeSpan>()))
-                .Callback<Stream, bool, string?, TimeSpan>((stream, _, _, _) => captured = stream)
+                .Setup(h => h.CreateFromStream(It.IsAny<Stream>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<TimeSpan>()))
+                .Callback<Stream, bool, string?, TimeSpan, TimeSpan>((stream, _, _, _, _) => captured = stream)
                 .Returns(new Mock<IWebSocket>().Object);
 
             await _socketWrapper.AwaitContextAsync(16 * 1024, CancellationToken.None);
-            _socketWrapper.CreateWebSocket(isServer: true);
+            _socketWrapper.CreateWebSocket(isServer: true, new SimpleWebSocketServerOptions());
 
             var buffer = new byte[16];
             var total = 0;
             int read;
             while ((read = await captured!.ReadAsync(buffer.AsMemory(total))) > 0) total += read;
             Assert.That(buffer[..total], Is.EqualTo(frame.Append((byte)0x99).ToArray()));
+        }
+
+        [Test]
+        public async Task CreateWebSocket_PassesKeepAliveSettingsToTheHelper()
+        {
+            SetupChunkedReads(Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"), 1024);
+            _mockNetworkStream.SetupGet(ns => ns.Stream).Returns(new MemoryStream());
+            var created = new Mock<IWebSocket>().Object;
+            _mockWebSocketHelper
+                .Setup(h => h.CreateFromStream(It.IsAny<Stream>(), false, It.IsAny<string?>(), TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(3)))
+                .Returns(created);
+            await _socketWrapper.AwaitContextAsync(16 * 1024, CancellationToken.None);
+
+            var webSocket = _socketWrapper.CreateWebSocket(isServer: false,
+                new SimpleWebSocketClientOptions { KeepAliveInterval = TimeSpan.FromSeconds(7), KeepAliveTimeout = TimeSpan.FromSeconds(3) });
+
+            Assert.That(webSocket, Is.SameAs(created));
         }
 
         [Test]

@@ -372,13 +372,9 @@ namespace Jung.SimpleWebSocket
                 _logger?.LogInformation("Shutting down server...");
 
                 using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
-                if (_options.ShutdownTimeout != Timeout.InfiniteTimeSpan)
-                {
-                    // A client that does not answer the close frame must not block the shutdown. It is aborted when the time is up.
-                    linkedTokenSource.CancelAfter(_options.ShutdownTimeout);
-                }
 
-                // copying the active clients to avoid a collection modified exception
+                // copying the active clients to avoid a collection modified exception.
+                // A client that does not answer the close frame must not block the shutdown: it is aborted after CloseTimeout.
                 var activeClients = ActiveClients.Values.ToArray();
                 await Task.WhenAll(activeClients.Select(client => CloseAndDisposeClientAsync(client, closeStatus, closeDescription, linkedTokenSource.Token))).ConfigureAwait(false);
 

@@ -92,8 +92,12 @@ public interface IWebSocketClient : IDisposable
     Task ConnectAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Stops the WebSocket server asynchronously.
+    /// Closes the connection to the server asynchronously.
     /// </summary>
+    /// <remarks>
+    /// A server that does not answer the close frame within <see cref="Models.SimpleWebSocketBaseOptions.CloseTimeout"/> is aborted;
+    /// the call then returns normally. A close that the client starts does not raise <see cref="Disconnected"/>.
+    /// </remarks>
     /// <param name="closingStatusDescription">The description why the closing status is initiated.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous operation.</returns>

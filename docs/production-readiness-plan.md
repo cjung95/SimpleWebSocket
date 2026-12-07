@@ -165,7 +165,7 @@ Temp files, in [StreamBinaryToFileProcessor.cs](src/Jung.SimpleWebSocket/Message
 
 ---
 
-## [ ] Session 7: Timeouts, dead-peer detection and hardening. Size: medium
+## [x] Session 7: Timeouts, dead-peer detection and hardening. Size: medium
 
 **Start prompt:** "Execute Session 7 of docs/production-readiness-plan.md."
 

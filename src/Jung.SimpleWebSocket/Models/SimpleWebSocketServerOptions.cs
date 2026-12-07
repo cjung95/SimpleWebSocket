@@ -68,12 +68,20 @@ namespace Jung.SimpleWebSocket.Models
         }
 
         /// <summary>
-        /// Maximum time <see cref="SimpleWebSocketServer.ShutdownServerAsync"/> waits for the clients to answer the close frame. Default 5 seconds.
+        /// The origins that may open a WebSocket connection. Default empty, which allows every origin.
         /// </summary>
         /// <remarks>
-        /// All clients are closed in parallel. A client that has not completed the close handshake in time is aborted.
-        /// Use <see cref="Timeout.InfiniteTimeSpan"/> to wait without a limit.
+        /// Browsers send an <c>Origin</c> header with every WebSocket handshake, and WebSocket connections are not covered by the same-origin
+        /// policy. Without a check, any web page the user visits can open a connection to your server with the user's cookies
+        /// (cross-site WebSocket hijacking). Set this when browsers connect to the server, for example
+        /// <c>["https://app.example.com"]</c>. Each entry is the scheme, host and (if it is not the default) port, as the browser sends it; the comparison ignores
+        /// case and a trailing slash. A request from another origin is answered with <c>403 Forbidden</c> before
+        /// <see cref="IWebSocketServer.ClientUpgradeRequestReceivedAsync"/> is raised.
+        /// <para>
+        /// A request without an <c>Origin</c> header is allowed, because only browsers send it and other clients are not subject to the
+        /// attack. Do not rely on this list to authenticate non-browser clients.
+        /// </para>
         /// </remarks>
-        public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(5);
+        public IList<string> AllowedOrigins { get; set; } = [];
     }
 }
