@@ -232,9 +232,20 @@ namespace Jung.SimpleWebSocket
         private async Task ConnectTcpAsync(TcpClientWrapper client, CancellationToken cancellationToken)
         {
             using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutSource.CancelAfter(_clientOptions.ConnectTimeout);
+            if (_clientOptions.ConnectTimeout == TimeSpan.Zero)
+            {
+                // CancelAfter is timer based, even for zero. A connect that fails fast (a refused loopback connection) could win against
+                // the timer and report a socket error instead of the timeout. Cancel at once, so that a zero timeout always times out.
+                timeoutSource.Cancel();
+            }
+            else
+            {
+                timeoutSource.CancelAfter(_clientOptions.ConnectTimeout);
+            }
+
             try
             {
+                timeoutSource.Token.ThrowIfCancellationRequested();
                 await client.ConnectAsync(Host, Port, timeoutSource.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timeoutSource.IsCancellationRequested)
