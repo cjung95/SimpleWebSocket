@@ -36,7 +36,7 @@ namespace Jung.SimpleWebSocket.Models
         /// </summary>
         /// <remarks>
         /// The WebSocket handshake that follows has its own limit, <see cref="SimpleWebSocketBaseOptions.HandshakeTimeout"/>.
-        /// Use <see cref="Timeout.InfiniteTimeSpan"/> to disable the timeout. A connection attempt that exceeds it throws a
+        /// Use <see cref="Timeout.InfiniteTimeSpan"/> to disable the timeout. <see cref="TimeSpan.Zero"/> times out immediately. A connection attempt that exceeds it throws a
         /// <see cref="Exceptions.WebSocketConnectionException"/>.
         /// </remarks>
         public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);
