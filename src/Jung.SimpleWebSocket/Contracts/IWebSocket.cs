@@ -11,8 +11,13 @@ namespace Jung.SimpleWebSocket.Contracts
         WebSocketCloseStatus? CloseStatus { get; }
         string? CloseStatusDescription { get; }
 
+        /// <summary>
+        /// Aborts the connection immediately, without a close handshake.
+        /// </summary>
+        void Abort();
+
         Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken);
-        Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken);
+        ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken);
         ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken);
     }
 }

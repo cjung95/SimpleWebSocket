@@ -7,4 +7,4 @@ namespace Jung.SimpleWebSocket.Models.EventArguments;
 /// Represents the arguments of the event when the client disconnects from the server.
 /// </summary>
 /// <param name="ClosingStatusDescription">The description why the closing status was initiated.</param>
-public record DisconnectedArgs(string ClosingStatusDescription);
+public sealed record DisconnectedArgs(string ClosingStatusDescription);

@@ -1,4 +1,4 @@
-// This file is part of the Jung SimpleWebSocket project.
+﻿// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Exceptions;
@@ -17,8 +17,8 @@ namespace Jung.SimpleWebSocket.UnitTests
     [TestFixture]
     public class SimpleWebSocketTest
     {
-        private ILoggerMockHelper<SimpleWebSocketServer> _serverLoggerMockHelper;
-        private ILoggerMockHelper<SimpleWebSocketClient> _clientLoggerMockHelper;
+        private ILoggerMockHelper<SimpleWebSocketServer> _serverLoggerMockHelper = null!;
+        private ILoggerMockHelper<SimpleWebSocketClient> _clientLoggerMockHelper = null!;
 
         [OneTimeSetUp]
         public void SetUpOnce()
@@ -46,7 +46,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010,
+                Port = 0,
             };
 
             var connectedClient1 = new WebSocketServerClient();
@@ -74,13 +74,31 @@ namespace Jung.SimpleWebSocket.UnitTests
         }
 
         [Test]
+        public void Start_PortZero_ShouldExposeBoundPort()
+        {
+            // Arrange
+            var serverOptions = new SimpleWebSocketServerOptions
+            {
+                LocalIpAddress = IPAddress.Loopback,
+                Port = 0,
+            };
+            using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
+
+            // Act
+            server.Start();
+
+            // Assert
+            Assert.That(server.Port, Is.GreaterThan(0));
+        }
+
+        [Test]
         public void ChangeClientId_UserIdDuplicated_ShouldThrowException()
         {
             // Arrange
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010,
+                Port = 0,
             };
 
             var connectedClient1 = new WebSocketServerClient();
@@ -105,7 +123,7 @@ namespace Jung.SimpleWebSocket.UnitTests
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010,
+                Port = 0,
             };
 
             using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
@@ -115,18 +133,28 @@ namespace Jung.SimpleWebSocket.UnitTests
         }
 
         [Test]
-        [Platform("Windows7,Windows8,Windows8.1,Windows10", Reason = "This test establishes a TCP client-server connection using SimpleWebSocket, which relies on specific networking features and behaviors that are only available and consistent on Windows platforms. Running this test on non-Windows platforms could lead to inconsistent results or failures due to differences in networking stack implementations.")]
+        [Platform("Windows7,Windows8,Windows8.1,Windows10", Reason = "This test establishes a TCP serverConnection-server connection using SimpleWebSocket, which relies on specific networking features and behaviors that are only available and consistent on Windows platforms. Running this test on non-Windows platforms could lead to inconsistent results or failures due to differences in networking stack implementations.")]
         public async Task TestClientServerConnection_ShouldSendAndReceiveHelloWorld()
         {
             // Arrange
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010,
+                Port = 0,
+            };
+
+            var clientOptions = new SimpleWebSocketClientOptions
+            {
+                IPAddress = IPAddress.Loopback,
+                RequestPath = "/"
             };
 
             using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
-            using var client = new SimpleWebSocketClient(IPAddress.Loopback.ToString(), 8010, "/", logger: _clientLoggerMockHelper.Logger);
+            // Start the server first: it is bound to a free port (port 0), which the client then connects to.
+            // No client can connect before the handlers below are registered, because the client does not exist yet.
+            server.Start();
+            clientOptions.Port = server.Port;
+            using var client = new SimpleWebSocketClient(clientOptions, logger: _clientLoggerMockHelper.Logger);
 
 
             const string Message = "Hello World";
@@ -140,7 +168,8 @@ namespace Jung.SimpleWebSocket.UnitTests
 
             server.MessageReceived += (sender, receivedMessageArgs) =>
             {
-                server.SendMessageAsync(receivedMessageArgs.ClientId, receivedMessageArgs.Message).Wait();
+                var serverConnection = server.GetClientById(receivedMessageArgs.ClientId);
+                serverConnection.SendTextMessageAsync(receivedMessageArgs.Message).Wait();
             };
 
             server.ClientConnected += (sender, obj) =>
@@ -183,25 +212,24 @@ namespace Jung.SimpleWebSocket.UnitTests
             };
 
             // Act
-            server.Start();
             await client.ConnectAsync();
             WaitForManualResetEventOrThrow(connectResetEvent);
 
-            await client.SendMessageAsync(Message);
+            await client.SendTextMessageAsync(Message);
             WaitForManualResetEventOrThrow(messageResetEvent);
 
             await client.DisconnectAsync(ClosingStatusDescription);
             WaitForManualResetEventOrThrow(disconnectResetEvent);
 
             // test if the server accepts the client again
-            var client2 = new SimpleWebSocketClient(IPAddress.Loopback.ToString(), 8010, "/", logger: _clientLoggerMockHelper.Logger);
+            var client2 = new SimpleWebSocketClient(clientOptions, logger: _clientLoggerMockHelper.Logger);
             await client2.ConnectAsync();
 
             await Task.Delay(100);
 
-            await client2.SendMessageAsync("Hello World");
+            await client2.SendTextMessageAsync("Hello World");
 
-            await server.ShutdownServer(CancellationToken.None);
+            await server.ShutdownServerAsync();
             Array.ForEach(LoggerMessages.GetMessages(), m => Trace.WriteLine(m));
 
             // Assert
@@ -211,7 +239,6 @@ namespace Jung.SimpleWebSocket.UnitTests
                 Assert.That(receivedClosingDescription, Is.EqualTo(ClosingStatusDescription));
             });
         }
-
 
         /// <summary>
         /// Fake Async method to simulate a database call to check if the IP address is in the database.
@@ -226,18 +253,28 @@ namespace Jung.SimpleWebSocket.UnitTests
         }
 
         [Test]
-        [Platform("Windows7,Windows8,Windows8.1,Windows10", Reason = "This test establishes a TCP client-server connection using SimpleWebSocket, which relies on specific networking features and behaviors that are only available and consistent on Windows platforms. Running this test on non-Windows platforms could lead to inconsistent results or failures due to differences in networking stack implementations.")]
+        [Platform("Windows7,Windows8,Windows8.1,Windows10", Reason = "This test establishes a TCP serverConnection-server connection using SimpleWebSocket, which relies on specific networking features and behaviors that are only available and consistent on Windows platforms. Running this test on non-Windows platforms could lead to inconsistent results or failures due to differences in networking stack implementations.")]
         public async Task TestClientServerConnection_ShouldSendAndReceiveHelloWorld2()
         {
             // Arrange
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010
+                Port = 0
+            };
+
+            var clientOptions = new SimpleWebSocketClientOptions
+            {
+                IPAddress = IPAddress.Loopback,
+                RequestPath = "/"
             };
 
             using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
-            using var client = new SimpleWebSocketClient(IPAddress.Loopback.ToString(), 8010, "/", logger: _clientLoggerMockHelper.Logger);
+            // Start the server first: it is bound to a free port (port 0), which the client then connects to.
+            // No client can connect before the handlers below are registered, because the client does not exist yet.
+            server.Start();
+            clientOptions.Port = server.Port;
+            using var client = new SimpleWebSocketClient(clientOptions, logger: _clientLoggerMockHelper.Logger);
 
 
             const string Message = "Hello World";
@@ -251,7 +288,8 @@ namespace Jung.SimpleWebSocket.UnitTests
 
             server.MessageReceived += (sender, receivedMessageArgs) =>
             {
-                server.SendMessageAsync(receivedMessageArgs.ClientId, receivedMessageArgs.Message).Wait();
+                var serverConnection = server.GetClientById(receivedMessageArgs.ClientId);
+                serverConnection.SendTextMessageAsync(receivedMessageArgs.Message).Wait();
             };
 
             server.ClientConnected += (sender, obj) =>
@@ -273,15 +311,14 @@ namespace Jung.SimpleWebSocket.UnitTests
             };
 
             // Act
-            server.Start();
             await client.ConnectAsync();
 
             WaitForManualResetEventOrThrow(connectResetEvent);
 
-            await client.SendMessageAsync(Message);
+            await client.SendTextMessageAsync(Message);
             WaitForManualResetEventOrThrow(messageResetEvent);
 
-            await server.ShutdownServer(CancellationToken.None);
+            await server.ShutdownServerAsync();
             WaitForManualResetEventOrThrow(disconnectResetEvent, 100);
 
             Array.ForEach(LoggerMessages.GetMessages(), m => Trace.WriteLine(m));
@@ -295,14 +332,20 @@ namespace Jung.SimpleWebSocket.UnitTests
         }
 
         [Test]
-        [Platform("Windows7,Windows8,Windows8.1,Windows10", Reason = "This test establishes a TCP client-server connection using SimpleWebSocket, which relies on specific networking features and behaviors that are only available and consistent on Windows platforms. Running this test on non-Windows platforms could lead to inconsistent results or failures due to differences in networking stack implementations.")]
+        [Platform("Windows7,Windows8,Windows8.1,Windows10", Reason = "This test establishes a TCP serverConnection-server connection using SimpleWebSocket, which relies on specific networking features and behaviors that are only available and consistent on Windows platforms. Running this test on non-Windows platforms could lead to inconsistent results or failures due to differences in networking stack implementations.")]
         public async Task TestMultipleClientServerConnection_ShouldSendAndReceiveHelloWorld()
         {
             // Arrange
             var serverOptions = new SimpleWebSocketServerOptions
             {
                 LocalIpAddress = IPAddress.Any,
-                Port = 8010
+                Port = 0
+            };
+
+            var clientOptions = new SimpleWebSocketClientOptions
+            {
+                IPAddress = IPAddress.Loopback,
+                RequestPath = "/"
             };
 
             using var server = new SimpleWebSocketServer(serverOptions);
@@ -340,10 +383,11 @@ namespace Jung.SimpleWebSocket.UnitTests
 
             // Act
             server.Start(CancellationToken.None);
+            clientOptions.Port = server.Port;
 
             for (int i = 0; i < clientsCount; i++)
             {
-                var client = new SimpleWebSocketClient(IPAddress.Loopback.ToString(), 8010, "/");
+                var client = new SimpleWebSocketClient(clientOptions);
                 client.Disconnected += (sender, obj) =>
                 {
                     lock (clientDisconnectLock)
@@ -357,10 +401,10 @@ namespace Jung.SimpleWebSocket.UnitTests
 
             for (int i = 0; i < clientsCount; i++)
             {
-                await clients[i].SendMessageAsync(message);
+                await clients[i].SendTextMessageAsync(message);
             }
 
-            await server.ShutdownServer(CancellationToken.None);
+            await server.ShutdownServerAsync();
 
             await Task.Delay(10);
 
@@ -373,6 +417,121 @@ namespace Jung.SimpleWebSocket.UnitTests
             });
         }
 
+        [Test]
+        [Platform("Windows7,Windows8,Windows8.1,Windows10", Reason = "This test establishes a TCP serverConnection-server connection using SimpleWebSocket, which relies on specific networking features and behaviors that are only available and consistent on Windows platforms. Running this test on non-Windows platforms could lead to inconsistent results or failures due to differences in networking stack implementations.")]
+        public async Task TestServerRestartability_AfterShutdown_ShouldAllowReconnectsAndMessaging()
+        {
+            // Arrange
+
+            var restartCounter = 0;
+
+            var serverOptions = new SimpleWebSocketServerOptions
+            {
+                LocalIpAddress = IPAddress.Any,
+                Port = 0
+            };
+
+            var clientOptions = new SimpleWebSocketClientOptions
+            {
+                IPAddress = IPAddress.Loopback
+            };
+
+            // Create server and client instances
+            using var server = new SimpleWebSocketServer(serverOptions, _serverLoggerMockHelper.Logger);
+            // Learn the port the operating system assigns. The restarted server reuses it in every iteration.
+            server.Start();
+            clientOptions.Port = server.Port;
+            await server.ShutdownServerAsync();
+            using var client = new SimpleWebSocketClient(clientOptions, logger: _clientLoggerMockHelper.Logger);
+
+            // Variables and reset events
+            const string Message = "Hello World";
+            string receivedMessage = string.Empty;
+            var messageResetEvent = new ManualResetEvent(false);
+            var disconnectServerResetEvent = new ManualResetEvent(false);
+            var disconnectClientResetEvent = new ManualResetEvent(false);
+            var connectResetEvent = new ManualResetEvent(false);
+
+            // Event handlers
+            server.MessageReceived += (sender, receivedMessageArgs) =>
+            {
+                var serverConnection = server.GetClientById(receivedMessageArgs.ClientId);
+                serverConnection.SendTextMessageAsync(receivedMessageArgs.Message).Wait();
+            };
+
+            server.ClientConnected += (sender, obj) =>
+            {
+                connectResetEvent.Set();
+            };
+
+            server.ClientDisconnected += (sender, obj) =>
+            {
+                disconnectServerResetEvent.Set();
+            };
+
+            client.Disconnected += (sender, obj) =>
+            {
+                disconnectClientResetEvent.Set();
+            };
+
+            client.MessageReceived += (sender, obj) =>
+            {
+                receivedMessage = obj.Message;
+                messageResetEvent.Set();
+            };
+
+
+            // Act
+            while (restartCounter++ < 10)
+            {
+                // Start server and connect client
+                server.Start();
+                await client.ConnectAsync();
+                WaitForManualResetEventOrThrow(connectResetEvent);
+
+                // Send and receive message
+                await client.SendTextMessageAsync(Message);
+                WaitForManualResetEventOrThrow(messageResetEvent);
+
+                // Alternate between server shutdown and client disconnect
+                if (restartCounter % 2 == 0)
+                {
+                    // Disconnect client and then shutdown server
+                    await client.DisconnectAsync();
+                    WaitForManualResetEventOrThrow(disconnectServerResetEvent);
+                    await server.ShutdownServerAsync();
+                }
+                else
+                {
+                    // Shutdown server which will disconnect the client
+                    await server.ShutdownServerAsync();
+                    WaitForManualResetEventOrThrow(disconnectClientResetEvent);
+                }
+
+                // Reset events for next iteration
+                connectResetEvent.Reset();
+                messageResetEvent.Reset();
+                disconnectServerResetEvent.Reset();
+                disconnectClientResetEvent.Reset();
+            }
+
+            // Log all messages
+            Array.ForEach(LoggerMessages.GetMessages(), m => Trace.WriteLine(m));
+
+            // Assert
+            Assert.Multiple(() =>
+            {
+                Assert.That(receivedMessage, Is.EqualTo(Message));
+            });
+        }
+
+        /// <summary>
+        /// Throws a TimeoutException if the ManualResetEvent is not set within the specified timeout.
+        /// </summary>
+        /// <param name="manualResetEvent">The ManualResetEvent to wait for.</param>
+        /// <param name="millisecondsTimeout">The timeout in milliseconds. Default is 100 ms.</param>
+        /// <param name="resetEventName">The name of the ManualResetEvent parameter. Used for exception message.</param>
+        /// <exception cref="TimeoutException">The ManualResetEvent was not set within the timeout period.</exception>
         private static void WaitForManualResetEventOrThrow(ManualResetEvent manualResetEvent, int millisecondsTimeout = 100, [CallerArgumentExpression(nameof(manualResetEvent))] string? resetEventName = null)
         {
             if (!manualResetEvent.WaitOne(millisecondsTimeout))

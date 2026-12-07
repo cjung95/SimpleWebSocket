@@ -17,7 +17,7 @@ namespace Jung.SimpleWebSocket.Wrappers
             return webSocket.SendAsync(buffer, messageType, endOfMessage, cancellationToken);
         }
 
-        public Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+        public ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken)
         {
             return webSocket.ReceiveAsync(buffer, cancellationToken);
         }
@@ -25,6 +25,11 @@ namespace Jung.SimpleWebSocket.Wrappers
         public Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
         {
             return webSocket.CloseAsync(closeStatus, statusDescription, cancellationToken);
+        }
+
+        public void Abort()
+        {
+            webSocket.Abort();
         }
 
         public void Dispose()
