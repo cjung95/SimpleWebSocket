@@ -18,6 +18,11 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<!-- Kestrel is the reference implementation for the interoperability tests. -->
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<ProjectReference Include="..\..\src\Jung.SimpleWebSocket\Jung.SimpleWebSocket.csproj" />
 	</ItemGroup>
 
