@@ -1,5 +1,7 @@
 # Builds and tests the solution, packs the NuGet package (uploaded as an artifact),
 # and pushes it to NuGet.org only for a version tag (v*, for example v3.0.0).
+# The push uses NuGet Trusted Publishing (GitHub OIDC): no long-lived API key is stored. The policy is
+# configured on nuget.org (owner cjung95, repository SimpleWebSocket, workflow file dotnet.yml).
 name: .NET
 
 on:
@@ -51,6 +53,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # lets the job request the OIDC token that NuGet Trusted Publishing needs
+      contents: read
 
     steps:
     - name: Setup .NET
@@ -73,5 +78,12 @@ jobs:
           exit 1
         fi
 
+    # Requested right before the push: the temporary key is valid for one hour.
+    - name: NuGet login (OIDC, temporary API key)
+      uses: NuGet/login@v1
+      id: login
+      with:
+        user: ${{ secrets.NUGET_USER }}   # the nuget.org profile name, not the e-mail address
+
     - name: Push to NuGet.org
-      run: dotnet nuget push "./artifacts/*.nupkg" --api-key "${{ secrets.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+      run: dotnet nuget push "./artifacts/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
