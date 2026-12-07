@@ -362,6 +362,50 @@ namespace Jung.SimpleWebSocket.UnitTests
             Assert.That(TempFiles(), Has.Length.EqualTo(autoDelete ? 0 : 1));
         }
 
+        [Test]
+        public async Task Server_LargeFileFromSendFileAsync_ArrivesIntactInTheTempFile()
+        {
+            // Bigger than the chunk size and the send buffer many times over, so the message spans many frames.
+            var payload = RandomNumberGenerator.GetBytes(8 * 1024 * 1024);
+            var source = Path.Combine(Path.GetTempPath(), "wstest_src_" + Guid.NewGuid().ToString("N"));
+            await File.WriteAllBytesAsync(source, payload);
+            try
+            {
+                using var server = StartServer(autoDelete: true, o => o.MaxMessageBytes = 16 * 1024 * 1024);
+                var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                server.BinaryMessageSaved += async (_, args) =>
+                {
+                    try
+                    {
+                        var content = new byte[args.Length];
+                        await args.Stream.ReadExactlyAsync(content);
+                        received.TrySetResult(content);
+                    }
+                    catch (Exception exception)
+                    {
+                        received.TrySetException(exception);
+                    }
+                    finally
+                    {
+                        await args.CompleteProcessingAsync();
+                    }
+                };
+                using var client = CreateClient(server.Port);
+                await client.ConnectAsync();
+
+                await client.SendFileAsync(source);
+                var content = await received.Task.WaitAsync(_wait);
+
+                Assert.That(content.Length, Is.EqualTo(payload.Length));
+                Assert.That(content, Is.EqualTo(payload), "The bytes of the temp file differ from the file that was sent");
+                await WaitUntilAsync(() => TempFiles().Length == 0, "the temp file is deleted after CompleteProcessingAsync");
+            }
+            finally
+            {
+                File.Delete(source);
+            }
+        }
+
         #endregion
     }
 }

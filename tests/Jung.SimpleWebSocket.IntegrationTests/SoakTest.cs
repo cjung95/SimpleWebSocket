@@ -9,31 +9,32 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace Jung.SimpleWebSocket.IntegrationTests.Tests
+namespace Jung.SimpleWebSocket.IntegrationTests
 {
     /// <summary>
     /// Runs a server and N clients in this process for M minutes and checks that handles, memory, threads and the temp folder stay flat.
     /// </summary>
     /// <remarks>
-    /// Settings come from environment variables (or a prompt when there are none and the input is not redirected):
-    /// <c>SOAK_CLIENTS</c> (default 20), <c>SOAK_MINUTES</c> (default 2), <c>SOAK_TLS</c> (<c>true</c> for wss://, default false),
-    /// <c>SOAK_SAMPLE_SECONDS</c> (default 10). The exit code is 1 when a metric keeps growing.
+    /// Settings come from environment variables: <c>SOAK_CLIENTS</c> (default 20), <c>SOAK_MINUTES</c> (default 2),
+    /// <c>SOAK_TLS</c> (<c>true</c> for wss://, default false), <c>SOAK_SAMPLE_SECONDS</c> (default 10).
+    /// The exit code is 1 when a metric keeps growing.
     /// </remarks>
-    [TestInformation(Role = "Both", Description = "Soak test - N clients for M minutes against a server in this process; checks handle, memory, thread and temp file counts", QuietLogging = true)]
-    internal class SoakTest(ILogger<SoakTest> logger) : BaseTest(logger)
+    internal class SoakTest(ILogger<SoakTest> logger)
     {
+        private readonly ILogger _logger = logger;
+
         private sealed record Sample(TimeSpan Elapsed, int Handles, int Threads, long ManagedMegabytes, long WorkingSetMegabytes, int TempFiles, int ActiveClients, long Messages, long Connects, long Errors);
 
         private long _messages;
         private long _connects;
         private long _errors;
 
-        internal override async Task RunAsync()
+        internal async Task RunAsync()
         {
-            var clientCount = ReadSetting("SOAK_CLIENTS", "Number of clients", 20);
-            var minutes = ReadSetting("SOAK_MINUTES", "Minutes to run", 2);
-            var useTls = ReadSetting("SOAK_TLS", "Use wss:// (1 = yes)", 0, "true") != 0;
-            var sampleSeconds = ReadSetting("SOAK_SAMPLE_SECONDS", "Seconds between samples", 10);
+            var clientCount = ReadSetting("SOAK_CLIENTS", 20);
+            var minutes = ReadSetting("SOAK_MINUTES", 2);
+            var useTls = ReadSetting("SOAK_TLS", 0, "true") != 0;
+            var sampleSeconds = ReadSetting("SOAK_SAMPLE_SECONDS", 10);
 
             var tempDirectory = Path.Combine(Path.GetTempPath(), "simplewebsocket-soak-" + Guid.NewGuid().ToString("n"));
             Directory.CreateDirectory(tempDirectory);
@@ -245,15 +246,9 @@ namespace Jung.SimpleWebSocket.IntegrationTests.Tests
             }
         }
 
-        private static int ReadSetting(string variable, string prompt, int defaultValue, string? trueText = null)
+        private static int ReadSetting(string variable, int defaultValue, string? trueText = null)
         {
             var text = Environment.GetEnvironmentVariable(variable);
-            if (text == null && !Console.IsInputRedirected)
-            {
-                Console.Write($"{prompt} [{defaultValue}]: ");
-                text = Console.ReadLine();
-            }
-
             if (string.IsNullOrWhiteSpace(text))
             {
                 return defaultValue;
