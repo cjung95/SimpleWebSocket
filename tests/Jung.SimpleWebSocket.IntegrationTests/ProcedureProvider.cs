@@ -30,7 +30,7 @@ namespace Jung.SimpleWebSocket.IntegrationTests
                     continue;
                 }
 
-                result.Add(new TestProcedure(testAttribute.Role, testAttribute.Description, type));
+                result.Add(new TestProcedure(testAttribute.Role, testAttribute.Description, type, testAttribute.QuietLogging));
             }
             return result.OrderBy(x => x.Role);
         }

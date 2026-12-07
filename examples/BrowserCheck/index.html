@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jung.SimpleWebSocket browser check</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  input[type=text] { width: 24rem; max-width: 100%; }
+  #log { background: #111; color: #ddd; padding: .75rem; height: 18rem; overflow: auto; white-space: pre-wrap; font: .85rem ui-monospace, monospace; }
+  .err { color: #f88; } .ok { color: #8f8; }
+</style>
+</head>
+<body>
+<h1>Browser check</h1>
+<p>Connects a browser WebSocket to a Jung.SimpleWebSocket server. Open this file directly (<code>file://</code>) or from any web server.</p>
+<ul>
+  <li><b>ws://</b>: start <code>BasicServerExample</code> and use <code>ws://localhost:8080/</code>. The server only prints what it receives.</li>
+  <li><b>wss://</b>: start <code>TlsServerExample</code> (echo server) and use <code>wss://localhost:8443/</code>. The self-signed certificate is not trusted by default: open <code>https://localhost:8443/</code> once and accept the warning (the server answers <i>400</i>, which is fine), or import <code>%TEMP%/simplewebsocket-tls-example.cer</code>.</li>
+</ul>
+<p>
+  <input id="url" type="text" value="ws://localhost:8080/">
+  <button id="connect">Connect</button>
+  <button id="close" disabled>Close</button>
+</p>
+<p>
+  <input id="text" type="text" value="hello from the browser" disabled>
+  <button id="send" disabled>Send text</button>
+  <button id="sendBinary" disabled>Send 100 KB binary</button>
+  <button id="sendLarge" disabled>Send 2 MB text</button>
+</p>
+<div id="log"></div>
+<script>
+  const $ = id => document.getElementById(id);
+  let socket;
+  function log(message, cls) {
+    const line = document.createElement('div');
+    if (cls) line.className = cls;
+    line.textContent = new Date().toISOString().substring(11, 23) + '  ' + message;
+    $('log').appendChild(line);
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+  function setOpen(open) {
+    for (const id of ['text', 'send', 'sendBinary', 'sendLarge', 'close']) $(id).disabled = !open;
+    $('connect').disabled = open;
+  }
+  $('connect').onclick = () => {
+    log('connecting to ' + $('url').value);
+    socket = new WebSocket($('url').value);
+    socket.binaryType = 'arraybuffer';
+    socket.onopen = () => { log('open (subprotocol: "' + socket.protocol + '")', 'ok'); setOpen(true); };
+    socket.onmessage = e => log('received ' + (typeof e.data === 'string'
+      ? 'text, ' + e.data.length + ' chars: ' + e.data.substring(0, 80)
+      : 'binary, ' + e.data.byteLength + ' bytes'));
+    socket.onerror = () => log('error (details are hidden by the browser; for wss check the certificate)', 'err');
+    socket.onclose = e => { log('closed: code ' + e.code + ', reason "' + e.reason + '", clean ' + e.wasClean, e.wasClean ? 'ok' : 'err'); setOpen(false); };
+  };
+  $('close').onclick = () => socket.close(1000, 'bye from browser');
+  $('send').onclick = () => { socket.send($('text').value); log('sent text'); };
+  $('sendBinary').onclick = () => { socket.send(new Uint8Array(100 * 1024).fill(7)); log('sent 100 KB binary'); };
+  $('sendLarge').onclick = () => { socket.send('x'.repeat(2 * 1024 * 1024)); log('sent 2 MB text'); };
+</script>
+</body>
+</html>

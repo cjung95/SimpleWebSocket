@@ -1,4 +1,5 @@
-# This workflow will build a .NET project and push to NuGet
+# Builds and tests the solution, packs the NuGet package (uploaded as an artifact),
+# and pushes it to NuGet.org only for a version tag (v*, for example v3.0.0).
 name: .NET
 
 on:
@@ -6,8 +7,10 @@ on:
     branches:
       - main
       - release/*
+    tags:
+      - "v*"
   pull_request:
-    branches: 
+    branches:
       - "main"  # Pull requests to the main branch
 
 jobs:
@@ -26,7 +29,49 @@ jobs:
       run: dotnet restore
 
     - name: Build
-      run: dotnet build --no-restore
+      run: dotnet build --no-restore --configuration Release
 
     - name: Test
-      run: dotnet test --no-build --verbosity normal
+      run: dotnet test --no-build --configuration Release --verbosity normal
+
+    - name: Pack
+      run: dotnet pack src/Jung.SimpleWebSocket/Jung.SimpleWebSocket.csproj --no-build --configuration Release --output ./artifacts
+
+    - name: Upload package
+      uses: actions/upload-artifact@v4
+      with:
+        name: nuget-package
+        path: |
+          ./artifacts/*.nupkg
+          ./artifacts/*.snupkg
+        if-no-files-found: error
+
+  publish:
+    # Only a version tag publishes. Branches and pull requests stop after the package artifact.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+
+    - name: Download package
+      uses: actions/download-artifact@v4
+      with:
+        name: nuget-package
+        path: ./artifacts
+
+    - name: Check that the package version matches the tag
+      run: |
+        expected="Jung.SimpleWebSocket.${GITHUB_REF_NAME#v}.nupkg"
+        if [ ! -f "./artifacts/$expected" ]; then
+          echo "::error::Tag $GITHUB_REF_NAME does not match the package. Expected $expected, found:"
+          ls ./artifacts
+          exit 1
+        fi
+
+    - name: Push to NuGet.org
+      run: dotnet nuget push "./artifacts/*.nupkg" --api-key "${{ secrets.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate

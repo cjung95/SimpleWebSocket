@@ -22,16 +22,11 @@ namespace Jung.SimpleWebSocket.MessageProcessors
 
         public async Task CompleteMessageAsync(SimpleWebSocketBase webSocketBase, CancellationToken cancellationToken)
         {
-            if (_binaryStream == null)
-            {
-                // This should never happen, but just in case
-                throw new InvalidOperationException("Binary stream unexpectedly null for binary message");
-            }
-
-            var bytes = _binaryStream.ToArray();
+            // An empty message has no chunk, so there is no stream.
+            var bytes = _binaryStream?.ToArray() ?? [];
 
             // Dispose the MemoryStream so its internal buffer can be collected sooner.
-            _binaryStream.Dispose();
+            _binaryStream?.Dispose();
 
             await _messageDispatcher.DispatchAsync(webSocketBase, new BinaryReceivedMessage(bytes), cancellationToken).ConfigureAwait(false);
         }

@@ -213,9 +213,11 @@ Done: the three endpoint classes and all event args are sealed, the `protected` 
 
 ---
 
-## [ ] Session 10: Compatibility verification and release prep. Size: medium
+## [x] Session 10: Compatibility verification and release prep. Size: medium
 
 **Start prompt:** "Execute Session 10 of docs/production-readiness-plan.md."
+
+Done: Autobahn (`tests/Jung.SimpleWebSocket.Autobahn`, results in its README: 0 failures on server and client, 6 deviations from `System.Net.WebSockets` framing documented); `InteropTests` (ClientWebSocket to our server, our client to Kestrel, ws and wss); the `Soak` procedure (20 clients, 6 min ws and 4 min wss: flat); `DisconnectRaceTests`; CI pack, artifact and tag-only publish; `examples/BrowserCheck/index.html` (written, not run in a browser). Library bugs found and fixed: the receive loop ended at `CloseSent` and released the connection under a pending close (the `Aborted` on `DisconnectAsync`); empty messages were dropped. The slow scratch loop was not a close timeout: the client connected to `localhost`, which tried `::1` first (about 2 s per connect) while the server listened on IPv4 only. Version stays `3.0.0-SNAPSHOT` (step 5 happens at release time, by tag `v3.0.0`).
 
 1. Run the Autobahn TestSuite (Docker `crossbario/autobahn-testsuite`) in fuzzingclient mode against the server and in fuzzingserver mode against the client. Fix or document any failures.
 2. Cross-check against other implementations: `System.Net.WebSockets.ClientWebSocket` → our server and our client → Kestrel/ASP.NET Core WebSocket server. Add these as unit or integration tests. Do a manual browser check (a small HTML page) over ws and wss.

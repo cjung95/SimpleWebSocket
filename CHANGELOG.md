@@ -40,7 +40,7 @@ The package was never published before, so this release has no migration path fr
 - `ClientUpgradeRequestReceivedArgs.ClientId`, `SubProtocol` and `RequestedSubProtocols`; `WebContext.RequestPath` and `Query` are separate.
 - `await using` support for client and server (`DisposeAsync`).
 - `WebSocketServerClient.ConnectedAt`.
-- Example projects `TlsServerExample` and `TlsClientExample`.
+- Example projects `TlsServerExample` and `TlsClientExample`, and `examples/BrowserCheck/index.html` to try a server from a browser over `ws://` and `wss://`.
 
 ### Fixed
 - The handshake reader reads until the end of the headers, keeps bytes that follow them (a first frame in the same packet), and has a size limit and a timeout.
@@ -49,3 +49,5 @@ The package was never published before, so this release has no migration path fr
 - The server always disposes a connection when it ends, and shuts all clients down in parallel. The accept loop backs off after errors.
 - A reconnecting client can no longer be cancelled or disposed by the end of its previous connection.
 - Temp files of unfinished or unobserved binary messages are removed.
+- Messages without payload (an empty text or binary message) are delivered. They were dropped without an event (found by the Autobahn TestSuite).
+- A local close (`DisconnectAsync`, `CloseClientConnectionAsync`) no longer fails with `Aborted` when it races with a message in flight. The receive loop used to end as soon as the close frame was sent, release the connection, and make the pending close fail, which happened mostly when a message was sent right before the disconnect.

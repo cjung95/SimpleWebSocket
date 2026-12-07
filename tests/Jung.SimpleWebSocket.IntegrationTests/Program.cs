@@ -81,7 +81,7 @@ namespace Jung.SimpleWebSocket.IntegrationTests
             Log.Logger = new LoggerConfiguration()
             .WriteTo.File($"{procedure.Name}-{DateTime.Now:g}-{Guid.NewGuid():n}.txt", rollingInterval: RollingInterval.Day)
             .WriteTo.Console(Serilog.Events.LogEventLevel.Information, outputTemplate: "{Level:u3}: {Message:lj}{NewLine}{Exception}")
-            .MinimumLevel.Debug()
+            .MinimumLevel.Is(procedure.QuietLogging ? Serilog.Events.LogEventLevel.Warning : Serilog.Events.LogEventLevel.Debug)
             .CreateLogger();
 
             serviceCollection.AddSerilog();
@@ -91,6 +91,7 @@ namespace Jung.SimpleWebSocket.IntegrationTests
             serviceCollection.AddSingleton<DisplayEvents2Test>();
             serviceCollection.AddSingleton<SendTextMessagesLoopTest>();
             serviceCollection.AddSingleton<SendBinaryMessagesLoopTest>();
+            serviceCollection.AddSingleton<SoakTest>();
             serviceCollection.AddSingleton<SimpleWebSocketClient>();
 
             return serviceCollection.BuildServiceProvider();

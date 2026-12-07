@@ -9,5 +9,10 @@ namespace Jung.SimpleWebSocket.IntegrationTests.Tests
     {
         public string Role { get; set; } = string.Empty;
         public string Description { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Only warnings and errors go to the log. For long-running procedures that would fill the log file otherwise.
+        /// </summary>
+        public bool QuietLogging { get; set; }
     }
 }

@@ -417,14 +417,16 @@ namespace Jung.SimpleWebSocket
                         break;
                     }
 
-                    if (result.MessageType == WebSocketMessageType.Text && textBuilder != null)
+                    // An empty message (a frame without payload) has no chunk, so no builder or processor exists yet. It is still a message.
+                    if (result.MessageType == WebSocketMessageType.Text)
                     {
-                        var receivedMessage = textBuilder.ToString();
+                        var receivedMessage = textBuilder?.ToString() ?? string.Empty;
                         _logger?.LogDebug("Text message received, length: {length} chars", receivedMessage.Length);
                         await _messageDispatcher.DispatchAsync(this, new TextReceivedMessage(receivedMessage), cancellationToken).ConfigureAwait(false);
                     }
-                    else if (result.MessageType == WebSocketMessageType.Binary && binaryMessageProcessor != null)
+                    else if (result.MessageType == WebSocketMessageType.Binary)
                     {
+                        binaryMessageProcessor ??= _binaryMessageProcessorFactory.Create();
                         await binaryMessageProcessor.CompleteMessageAsync(this, cancellationToken).ConfigureAwait(false);
                     }
 

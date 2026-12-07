@@ -9,9 +9,11 @@ namespace Jung.SimpleWebSocket.IntegrationTests
         public string Role;
         public string Description;
         public Type ProcedureType;
+        public bool QuietLogging;
 
-        public TestProcedure(string role, string description, Type type)
+        public TestProcedure(string role, string description, Type type, bool quietLogging = false)
         {
+            QuietLogging = quietLogging;
             Role = role;
             Description = description;
             ProcedureType = type;
