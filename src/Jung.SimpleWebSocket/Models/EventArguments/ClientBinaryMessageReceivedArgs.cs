@@ -8,4 +8,4 @@ namespace Jung.SimpleWebSocket.Models.EventArguments;
 /// </summary>
 /// <param name="Message">The message that was received.</param>
 /// <param name="ClientId">The unique identifier of the client that sent the message.</param>
-public record ClientBinaryMessageReceivedArgs(byte[] Message, string ClientId);
+public sealed record ClientBinaryMessageReceivedArgs(byte[] Message, string ClientId);

@@ -12,19 +12,18 @@ namespace BasicServerExample
         /// <summary>
         /// An example of a basic WebSocket server using the Jung.SimpleWebSocket library.
         /// </summary>
-        /// <param name="args"></param>
-        static void Main(string[] args)
+        static async Task Main()
         {
             // Create server options
             var serverOptions = new SimpleWebSocketServerOptions()
             {
-                // Set the server to listen on port 8085 and localhost
-                Port = 8085,
-                LocalIpAddress = new System.Net.IPAddress([127, 0, 0, 1])
+                // Set the server to listen on port 8080 and all IP addresses
+                Port = 8080,
+                LocalIpAddress = System.Net.IPAddress.Any,
             };
 
             // Create the WebSocket server
-            using var simpleWebSocketServer = new SimpleWebSocketServer(serverOptions);
+            await using var simpleWebSocketServer = new SimpleWebSocketServer(serverOptions);
 
             // Subscribe to the server events
             simpleWebSocketServer.ClientConnected += (s, e) => Console.WriteLine($"Client connected: {e.ClientId}");
@@ -35,14 +34,13 @@ namespace BasicServerExample
 
             // Start the server
             simpleWebSocketServer.Start();
-            Console.WriteLine("Server started on ws://127.0.0.1:8085");
+            Console.WriteLine("Server started, now listening for clients...");
 
             // Keep the server running until a key is pressed
             Console.WriteLine("Press Enter to stop the server...");
             Console.ReadKey();
 
-            // You do not have to explicitly shutdown the server because of the using statement
-            // simpleWebSocketServer.ShutdownServer().Wait();
+            // "await using" shuts the server down gracefully when Main ends, and closes all clients.
         }
 
         /// <summary>

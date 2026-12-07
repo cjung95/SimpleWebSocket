@@ -7,4 +7,4 @@ namespace Jung.SimpleWebSocket.Models.EventArguments;
 /// Represents the arguments of the event when a message is received from the server.
 /// </summary>
 /// <param name="Message">The message that was received.</param>
-public record MessageReceivedArgs(string Message);
+public sealed record MessageReceivedArgs(string Message);

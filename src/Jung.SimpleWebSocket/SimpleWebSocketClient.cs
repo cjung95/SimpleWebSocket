@@ -1,14 +1,17 @@
-﻿// This file is part of the Jung SimpleWebSocket project.
+// This file is part of the Jung SimpleWebSocket project.
 // The project is licensed under the MIT license.
 
 using Jung.SimpleWebSocket.Contracts;
 using Jung.SimpleWebSocket.Delegates;
 using Jung.SimpleWebSocket.Exceptions;
+using Jung.SimpleWebSocket.Helpers;
 using Jung.SimpleWebSocket.Models;
 using Jung.SimpleWebSocket.Models.EventArguments;
+using Jung.SimpleWebSocket.Models.Messages;
 using Jung.SimpleWebSocket.Utility;
 using Jung.SimpleWebSocket.Wrappers;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
@@ -21,51 +24,45 @@ namespace Jung.SimpleWebSocket
     /// <remarks>
     /// Initializes a new instance of the <see cref="SimpleWebSocketClient"/> class that connects to a WebSocket server.
     /// </remarks>
-    /// <param name="hostName">The host name to connect to</param>
-    /// <param name="port">The port to connect to</param>
-    /// <param name="requestPath">The web socket request path</param>
-    /// <param name="logger">A logger to write internal log messages</param>
-    public class SimpleWebSocketClient(string hostName, int port, string requestPath, ILogger<SimpleWebSocketClient>? logger = null) : IWebSocketClient, IDisposable
+    public sealed class SimpleWebSocketClient : SimpleWebSocketBase, IWebSocketClient
     {
         /// <inheritdoc/>
-        public string HostName { get; } = hostName;
+        public string Host { get; }
         /// <inheritdoc/>
-        public int Port { get; } = port;
+        public int Port { get; }
         /// <inheritdoc/>
-        public string RequestPath { get; } = requestPath;
+        public string RequestPath { get; }
 
         /// <inheritdoc/>
-        public bool IsConnected => _client?.Connected ?? false;
+        public bool IsConnected => WebSocket?.State == WebSocketState.Open;
 
         /// <inheritdoc/>
-        public event DisconnectedEventHandler? Disconnected;
+        public event EventHandler<DisconnectedArgs>? Disconnected;
         /// <inheritdoc/>
-        public event MessageReceivedEventHandler? MessageReceived;
+        public event EventHandler<MessageReceivedArgs>? MessageReceived;
         /// <inheritdoc/>
-        public event BinaryMessageReceivedEventHandler? BinaryMessageReceived;
+        public event EventHandler<BinaryMessageReceivedArgs>? BinaryMessageReceived;
+        /// <inheritdoc/>
+        public event EventHandler<BinaryMessageSavedArgs>? BinaryMessageSaved;
 
         /// <inheritdoc/>
         public event AsyncEventHandler<SendingUpgradeRequestArgs>? SendingUpgradeRequestAsync;
 
         /// <summary>
-        /// The CancellationTokenSource for the client.
+        /// The client options.
         /// </summary>
-        private CancellationTokenSource _cancellationTokenSource = new();
+        private readonly SimpleWebSocketClientOptions _clientOptions;
 
         /// <summary>
-        /// The client that is used to connect to the server.
+        /// The state of the latest connection. Every connection has its own state, so a finished connection never touches a newer one.
         /// </summary>
-        private TcpClientWrapper? _client;
+        private volatile ClientConnection? _connection;
 
         /// <summary>
-        /// The WebSocket that is used to communicate with the server.
+        /// A value indicating whether <see cref="ConnectAsync"/> is running.
+        /// <para>0=Not connecting, 1=Connecting</para>
         /// </summary>
-        private IWebSocket? _webSocket;
-
-        /// <summary>
-        /// The stream that is used to communicate with the server.
-        /// </summary>
-        private INetworkStream? _stream;
+        private int _connectInProgress = 0;
 
         /// <summary>
         /// A value indicating whether the client is disconnecting.
@@ -73,116 +70,285 @@ namespace Jung.SimpleWebSocket
         /// </summary>
         private int _clientIsDisconnecting = 0;
 
-
         /// <summary>
-        /// A value indicating whether the client is disposed.
+        /// A flag indicating whether the sever connection is disposed.
         /// <para>0=Not Disposed, 1=Disposed</para>
         /// </summary>
         private int _disposed = 0;
 
         /// <summary>
-        /// Gets a value indicating whether the client is disposed.
+        /// Represents an internal utility for raising asynchronous events.
         /// </summary>
-        private bool Disposed => _disposed == 1;
+        private readonly AsyncEventRaiser _asyncEventRaiser;
 
         /// <summary>
-        /// The logger to write internal log messages.
+        /// Initializes a new instance of the <see cref="SimpleWebSocketClient"/> class with the specified options and an optional logger.
         /// </summary>
-        private readonly ILogger? _logger = logger;
-
-        /// <inheritdoc/>
-        public async Task ConnectAsync(CancellationToken? cancellationToken = null)
+        /// <param name="options">The configuration options for the WebSocket client</param>
+        /// <param name="logger">A logger to write internal log messages</param>
+        public SimpleWebSocketClient(SimpleWebSocketClientOptions options, ILogger<SimpleWebSocketClient>? logger = null)
+            : base(options, logger)
         {
-            ThrowIfDisposed();
+            _clientOptions = options;
+            Host = options.Host;
+            Port = options.Port;
+            RequestPath = options.RequestPath;
 
-            if (IsConnected) throw new WebSocketClientException(message: "Client is already connected");
-            cancellationToken ??= CancellationToken.None;
+            _asyncEventRaiser = new AsyncEventRaiser(logger);
 
-            _cancellationTokenSource = new CancellationTokenSource();
-            var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
+            InitializeMessageDispatcher();
+        }
 
-            _logger?.LogInformation("Connecting to Server");
-            try
+        /// <summary>
+        /// registers message handlers to the dispatcher
+        /// </summary>
+        private void InitializeMessageDispatcher()
+        {
+            // The handlers only queue the event. The queue of the connection raises it later, in order.
+            _messageDispatcher.RegisterHandler<BinaryMessageSavedMessage>((sender, message, token) =>
             {
-                _client = new TcpClientWrapper();
-                await _client.ConnectAsync(HostName, Port).ConfigureAwait(false);
-                await HandleWebSocketInitiation(_client, linkedTokenSource.Token).ConfigureAwait(false);
+                var args = new BinaryMessageSavedArgs(message.FileStream, message.Length, message.TempFilePath, message.Cleanup);
+                return sender.EnqueueEventAsync(
+                    () => _asyncEventRaiser.RaiseOrDiscard(BinaryMessageSaved, this, args, message.Discard),
+                    token,
+                    onDropped: () => _asyncEventRaiser.Discard(message.Discard));
+            });
 
-                _logger?.LogDebug("Connection upgraded, now listening.");
-                _ = ProcessWebSocketMessagesAsync(_webSocket!, linkedTokenSource.Token);
-            }
-            catch (Exception exception)
+            _messageDispatcher.RegisterHandler<BinaryReceivedMessage>((sender, message, token) =>
             {
-                _logger?.LogError(exception, "Error connecting to Server");
-                if (exception is SocketException)
-                {
-                    throw new WebSocketConnectionException(message: "Error connecting to Server", innerException: exception);
-                }
-                else if (exception is WebSocketException || exception is WebSocketUpgradeException)
-                {
-                    throw;
-                }
-                else
-                {
-                    throw new WebSocketClientException(message: "Error connecting to Server", innerException: exception);
-                }
-            }
+                var args = new BinaryMessageReceivedArgs(message.ReceivedData);
+                return sender.EnqueueEventAsync(() => _asyncEventRaiser.Raise(BinaryMessageReceived, this, args), token);
+            });
+
+            _messageDispatcher.RegisterHandler<ConnectionClosedMessage>((sender, message, token) =>
+            {
+                var args = new DisconnectedArgs(message.CloseStatusDescription ?? string.Empty);
+                return sender.EnqueueEventAsync(() => _asyncEventRaiser.Raise(Disconnected, this, args), token);
+            });
+
+            _messageDispatcher.RegisterHandler<TextReceivedMessage>((sender, message, token) =>
+            {
+                var args = new MessageReceivedArgs(message.ReceivedMessage);
+                return sender.EnqueueEventAsync(() => _asyncEventRaiser.Raise(MessageReceived, this, args), token);
+            });
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SimpleWebSocketClient"/> class with the specified options and
+        /// an optional logger.
+        /// </summary>
+        /// <param name="options">The configuration options for the WebSocket client. Cannot be null.</param>
+        /// <param name="logger">An optional logger for capturing log messages. If null, logging is disabled.</param>
+        public SimpleWebSocketClient(IOptions<SimpleWebSocketClientOptions> options, ILogger<SimpleWebSocketClient>? logger = null)
+            : this(options.Value, logger)
+        {
         }
 
         /// <inheritdoc/>
-        public async Task DisconnectAsync(string closingStatusDescription = "Closing", CancellationToken? cancellationToken = null)
+        public async Task ConnectAsync(CancellationToken cancellationToken = default)
         {
-            // Make sure we only disconnect once
-            if (Interlocked.Exchange(ref _clientIsDisconnecting, 1) == 1)
+            ThrowIfDisposed();
+
+            if (Interlocked.Exchange(ref _connectInProgress, 1) == 1)
             {
-                return;
+                throw new WebSocketClientException(message: "Client is already connecting");
             }
 
-            cancellationToken ??= CancellationToken.None;
-            var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
-
-
-            if (_webSocket != null && (_webSocket.State == WebSocketState.Open || _webSocket.State == WebSocketState.CloseReceived))
+            try
             {
+                if (IsConnected) throw new WebSocketClientException(message: "Client is already connected");
+
+                // The previous connection may still be winding down (for example while its Disconnected event is queued). Let it finish first,
+                // so it can not mix up with the new connection.
+                await EndPreviousConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+                // Reset the disconnect origin
+                DisconnectOrigin = DisconnectOrigin.Unknown;
+
+                var connection = new ClientConnection(new TcpClientWrapper(), new CancellationTokenSource());
+                _cancellationTokenSource = connection.CancellationTokenSource;
+                _connection = connection;
+                using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connection.CancellationTokenSource.Token);
+
+                _logger?.LogInformation("Connecting to Server");
                 try
                 {
-                    _logger?.LogInformation("Disconnecting from Server");
-                    await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, closingStatusDescription, linkedTokenSource.Token).ConfigureAwait(false);
+                    await ConnectTcpAsync(connection.Client, linkedTokenSource.Token).ConfigureAwait(false);
+                    await WebSocketUpgradeHandler.RunWithHandshakeTimeoutAsync(_options.HandshakeTimeout, linkedTokenSource.Token,
+                        token => HandleWebSocketInitiation(connection, token)).ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
-                    _logger?.LogError(exception, "Error closing WebSocket");
-                    if (exception is WebSocketException)
+                    _logger?.LogError(exception, "Error connecting to Server");
+                    connection.CancelAndDispose();
+
+                    if (exception is SocketException)
+                    {
+                        throw new WebSocketConnectionException(message: "Error connecting to Server", innerException: exception);
+                    }
+                    else if (exception is WebSocketException || exception is WebSocketUpgradeException || exception is WebSocketConnectionException)
                     {
                         throw;
                     }
                     else
                     {
-                        throw new WebSocketClientException(message: "Error closing WebSocket", innerException: exception);
+                        throw new WebSocketClientException(message: "Error connecting to Server", innerException: exception);
                     }
                 }
+
+                _logger?.LogDebug("Connection upgraded, now listening.");
+                connection.ReceiveTask = RunAndMonitorListenerBackgroundTask(connection);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _connectInProgress, 0);
+            }
+        }
+
+        /// <summary>
+        /// Waits until the receive task of the previous connection has finished. A connection that is not open anymore is canceled first, so a
+        /// stuck handler or close can not block the new connection.
+        /// </summary>
+        /// <param name="cancellationToken">A token to stop waiting.</param>
+        private async Task EndPreviousConnectionAsync(CancellationToken cancellationToken)
+        {
+            var previous = _connection;
+            if (previous == null)
+            {
+                return;
+            }
+
+            previous.CancelAndDispose();
+            // The receive task catches all exceptions, so waiting for it can not fail.
+            await previous.ReceiveTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Opens the TCP connection within <see cref="SimpleWebSocketClientOptions.ConnectTimeout"/>.
+        /// </summary>
+        /// <param name="client">The client to connect.</param>
+        /// <param name="cancellationToken">The cancellation token of the connection attempt.</param>
+        /// <exception cref="WebSocketConnectionException">The timeout elapsed.</exception>
+        private async Task ConnectTcpAsync(TcpClientWrapper client, CancellationToken cancellationToken)
+        {
+            using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutSource.CancelAfter(_clientOptions.ConnectTimeout);
+            try
+            {
+                await client.ConnectAsync(Host, Port, timeoutSource.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timeoutSource.IsCancellationRequested)
+            {
+                throw new WebSocketConnectionException($"Connecting to the server timed out after {_clientOptions.ConnectTimeout}.", exception);
+            }
+        }
+
+        /// <summary>
+        /// Executes the WebSocket message processing task of a connection and monitors for errors during execution.
+        /// </summary>
+        /// <remarks>This method runs the WebSocket message processing asynchronously and logs any
+        /// exceptions that occur during execution. When it ends, only the resources of the given connection are released, because a newer
+        /// connection may already exist.</remarks>
+        /// <param name="connection">The connection this task belongs to.</param>
+        /// <returns>A task representing the asynchronous operation. It never faults.</returns>
+        private async Task RunAndMonitorListenerBackgroundTask(ClientConnection connection)
+        {
+            try
+            {
+                // We are using the internal cancellation token instead of the linked token
+                // because the passed cancellation token in the ConnectAsync method is intended for the connection process 
+                // and not for this background task.
+                await ProcessWebSocketMessagesAsync(connection.CancellationTokenSource.Token).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogError(exception, "An error occurred while listening to WebSocket messages.");
+            }
+            finally
+            {
+                connection.CancelAndDispose();
+            }
+        }
+
+        /// <inheritdoc/>
+        public async Task DisconnectAsync(string closingStatusDescription = "Closing", CancellationToken cancellationToken = default)
+        {
+            // Make sure we only disconnect once at a time
+            if (Interlocked.Exchange(ref _clientIsDisconnecting, 1) == 1)
+            {
+                return;
+            }
+
+            try
+            {
+                var webSocket = WebSocket;
+                if (webSocket != null && (webSocket.State == WebSocketState.Open || webSocket.State == WebSocketState.CloseReceived))
+                {
+                    using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellationTokenSource.Token);
+                    try
+                    {
+                        _logger?.LogInformation("Disconnecting from Server");
+                        DisconnectOrigin = DisconnectOrigin.Local;
+                        // A server that does not answer the close frame within CloseTimeout is aborted. The receive loop then ends and releases the connection.
+                        await CloseWebSocketAsync(webSocket, WebSocketCloseStatus.NormalClosure, closingStatusDescription, linkedTokenSource.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        _logger?.LogError(exception, "Error closing WebSocket");
+
+                        // The close did not happen. If the connection ends anyway, the disconnected event must not be suppressed.
+                        if (DisconnectOrigin == DisconnectOrigin.Local)
+                        {
+                            DisconnectOrigin = DisconnectOrigin.Unknown;
+                        }
+
+                        if (exception is WebSocketException)
+                        {
+                            throw;
+                        }
+                        else
+                        {
+                            throw new WebSocketClientException(message: "Error closing WebSocket", innerException: exception);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                // Always allow a later disconnect, also after a failed one.
+                Interlocked.Exchange(ref _clientIsDisconnecting, 0);
             }
         }
 
         /// <summary>
         /// Handles the WebSocket initiation.
         /// </summary>
-        /// <param name="client">The client to use for the WebSocket initiation</param>
+        /// <param name="connection">The connection to upgrade</param>
         /// <param name="cancellationToken">The cancellation token</param>
-        /// <returns>The asynchronous task</returns>
-        private async Task HandleWebSocketInitiation(TcpClientWrapper client, CancellationToken cancellationToken)
+        /// <returns>A task representing the asynchronous operation.</returns>
+        private async Task HandleWebSocketInitiation(ClientConnection connection, CancellationToken cancellationToken)
         {
             // Upgrade the connection to a WebSocket
-            _stream = client.GetStream();
-            var socketWrapper = new WebSocketUpgradeHandler(_stream);
+            INetworkStream stream = connection.Client.GetStream();
+            connection.Stream = stream;
+            if (_clientOptions.Tls != null)
+            {
+                var tlsOptions = TlsHelper.CreateClientOptions(_clientOptions.Tls, Host);
+                stream = await TlsHelper.AuthenticateAsClientAsync(stream, tlsOptions, cancellationToken).ConfigureAwait(false);
+                // Disposing the TLS stream also closes the network stream below it.
+                connection.Stream = stream;
+            }
+            var socketWrapper = new WebSocketUpgradeHandler(stream);
 
-            var requestContext = WebContext.CreateRequest(HostName, Port, RequestPath);
+            var requestContext = WebContext.CreateRequest(Host, Port, RequestPath);
             requestContext = await RaiseUpgradeEventAsync(requestContext, cancellationToken).ConfigureAwait(false);
             await socketWrapper.SendUpgradeRequestAsync(requestContext, cancellationToken).ConfigureAwait(false);
-            var response = await socketWrapper.AwaitContextAsync(cancellationToken).ConfigureAwait(false);
+            var response = await socketWrapper.AwaitResponseAsync(_options.MaxHandshakeHeaderBytes, cancellationToken).ConfigureAwait(false);
             WebSocketUpgradeHandler.ValidateUpgradeResponse(response, requestContext);
 
-            _webSocket = socketWrapper.CreateWebSocket(isServer: false);
+            var webSocket = socketWrapper.CreateWebSocket(isServer: false, _options);
+            connection.WebSocket = webSocket;
+            UseWebSocket(webSocket);
         }
 
         /// <summary>
@@ -194,112 +360,170 @@ namespace Jung.SimpleWebSocket
         internal async Task<WebContext> RaiseUpgradeEventAsync(WebContext requestContext, CancellationToken cancellationToken)
         {
             var eventArgs = new SendingUpgradeRequestArgs(requestContext, _logger);
-            await AsyncEventRaiser.RaiseAsync(SendingUpgradeRequestAsync, this, eventArgs, cancellationToken).ConfigureAwait(false);
+            await _asyncEventRaiser.RaiseAsync(SendingUpgradeRequestAsync, this, eventArgs, cancellationToken).ConfigureAwait(false);
             return requestContext;
         }
 
         /// <inheritdoc/>
-        public async Task SendMessageAsync(string message, CancellationToken? cancellationToken = null)
+        public async Task SendTextMessageAsync(string message, CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
+            EnsureConnected();
 
-            if (!IsConnected) throw new WebSocketClientException(message: "Client is not connected");
-            if (_webSocket == null) throw new WebSocketClientException(message: "WebSocket is not initialized");
-
-            cancellationToken ??= CancellationToken.None;
-            var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken.Value, _cancellationTokenSource.Token);
-
-            try
-            {
-                // Send the message
-                var buffer = Encoding.UTF8.GetBytes(message);
-                await _webSocket.SendAsync(new ArraySegment<byte>(buffer), WebSocketMessageType.Text, true, linkedTokenSource.Token).ConfigureAwait(false);
-                _logger?.LogDebug("Message sent: {message}", message);
-            }
-            catch (Exception exception)
-            {
-                _logger?.LogError(exception, "Error sending message");
-                throw new WebSocketClientException(message: "Error sending message", innerException: exception);
-            }
-        }
-
-        /// <summary>
-        /// Processes the WebSocket messages.
-        /// </summary>
-        /// <param name="webSocket">The WebSocket whose messages to process</param>
-        /// <param name="cancellationToken">The cancellation token</param>
-        /// <returns>An asynchronous task</returns>
-        /// <exception cref="InvalidOperationException"></exception>
-        private async Task ProcessWebSocketMessagesAsync(IWebSocket webSocket, CancellationToken cancellationToken)
-        {
-            if (webSocket == null)
-            {
-                throw new InvalidOperationException("WebSocket is not initialized");
-            }
-
-            try
-            {
-                var buffer = new byte[1024 * 4]; // Buffer for incoming data
-                while (webSocket.State == WebSocketState.Open)
-                {
-
-                    // Read the next message
-                    WebSocketReceiveResult result = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken).ConfigureAwait(false);
-
-                    if (result.MessageType == WebSocketMessageType.Text)
-                    {
-                        // Handle the text message
-                        string receivedMessage = Encoding.UTF8.GetString(buffer, 0, result.Count);
-                        _logger?.LogDebug("Message received: {message}", receivedMessage);
-                        _ = Task.Run(() => MessageReceived?.Invoke(this, new MessageReceivedArgs(receivedMessage)), cancellationToken);
-                    }
-                    else if (result.MessageType == WebSocketMessageType.Binary)
-                    {
-                        // Handle the binary message
-                        _logger?.LogDebug("Binary message received, length: {length} bytes", result.Count);
-                        _ = Task.Run(() => BinaryMessageReceived?.Invoke(this, new BinaryMessageReceivedArgs(buffer[..result.Count])), cancellationToken);
-                    }
-                    // We have to check if the client is disconnecting here,
-                    // because then we already sent the close message and we don't want to send another one
-                    else if (result.MessageType == WebSocketMessageType.Close && _clientIsDisconnecting == 0)
-                    {
-                        _logger?.LogInformation("Received close message from server");
-                        _ = Task.Run(() => Disconnected?.Invoke(this, new DisconnectedArgs(result.CloseStatusDescription ?? string.Empty)), cancellationToken);
-                        await webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None).ConfigureAwait(false);
-                        break;
-                    }
-                }
-            }
-            catch (Exception exception)
-            {
-                _logger?.LogError(exception, "Error processing WebSocket messages. Connection Closed.");
-                _ = Task.Run(() => Disconnected?.Invoke(this, new DisconnectedArgs(exception.Message)), cancellationToken);
-            }
+            var buffer = Encoding.UTF8.GetBytes(message);
+            await SendDataAsync(buffer, WebSocketMessageType.Text, cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
-        public void Dispose()
+        public async Task SendBinaryDataAsync(byte[] data, CancellationToken cancellationToken = default)
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            {
-                // Unsubscribe all event handlers
-                Disconnected = null;
-                MessageReceived = null;
-                BinaryMessageReceived = null;
-                SendingUpgradeRequestAsync = null;
+            ThrowIfDisposed();
+            EnsureConnected();
 
-                // Dispose managed resources
-                _cancellationTokenSource?.Cancel();
-                _stream?.Dispose();
-                _client?.Dispose();
-
-                GC.SuppressFinalize(this);
-            }
+            await SendDataAsync(data, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        private void ThrowIfDisposed()
+        /// <inheritdoc/>
+        public async Task SendFileAsync(string filePath, CancellationToken cancellationToken = default)
         {
-            ObjectDisposedException.ThrowIf(Disposed, this);
+            ThrowIfDisposed();
+            EnsureConnected();
+
+            if (!File.Exists(filePath)) throw new FileNotFoundException("File not found", filePath);
+
+            await SendFileAsync(filePath, _options.SendFileBufferSize, cancellationToken).ConfigureAwait(false);
+        }
+
+        private void EnsureConnected()
+        {
+            if (!IsConnected) throw new WebSocketClientException(message: "Client is not connected");
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// A failing or timed out close is logged and does not prevent the disposal.
+        /// </remarks>
+        public async ValueTask DisposeAsync()
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                try
+                {
+                    await DisconnectAsync().ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    _logger?.LogDebug(exception, "The connection did not close cleanly while disposing the client.");
+                }
+            }
+
+            Dispose();
+            GC.SuppressFinalize(this);
+        }
+
+        /// <summary>
+        /// Releases the resources used by the current instance of the class.
+        /// </summary>
+        /// <param name="disposing"><see langword="true"/> to release both managed and unmanaged resources; <see langword="false"/> to release
+        /// only unmanaged resources. This  is the typical pattern for the Dispose method.</param>
+        private protected override void Dispose(bool disposing)
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            {
+                return;
+            }
+
+            if (disposing)
+            {
+
+                try
+                {
+                    // Unsubscribe all event handlers
+                    Disconnected = null;
+                    MessageReceived = null;
+                    BinaryMessageReceived = null;
+                    BinaryMessageSaved = null;
+                    SendingUpgradeRequestAsync = null;
+
+                    CancelAndDisposeResources();
+                }
+                catch
+                {
+                    // Ignore exceptions during disposal
+                }
+            }
+            // no unmanaged resources to release here
+
+            base.Dispose(disposing);
+        }
+
+        private void CancelAndDisposeResources()
+        {
+            _cancellationTokenSource?.Cancel();
+            _connection?.CancelAndDispose();
+        }
+
+        /// <summary>
+        /// The resources of one connection. The receive task of the connection holds its own instance, so a connection can only release its own resources.
+        /// </summary>
+        private sealed class ClientConnection(TcpClientWrapper client, CancellationTokenSource cancellationTokenSource)
+        {
+            /// <summary>
+            /// The TCP client of this connection.
+            /// </summary>
+            public TcpClientWrapper Client { get; } = client;
+
+            /// <summary>
+            /// Cancels the work of this connection. It is not disposed on purpose: sends may still read its token, and it holds no timer or registration.
+            /// </summary>
+            public CancellationTokenSource CancellationTokenSource { get; } = cancellationTokenSource;
+
+            /// <summary>
+            /// The stream of this connection, once it was created.
+            /// </summary>
+            public volatile INetworkStream? Stream;
+
+            /// <summary>
+            /// The WebSocket of this connection, once the handshake is done.
+            /// </summary>
+            public volatile IWebSocket? WebSocket;
+
+            /// <summary>
+            /// The task that receives the messages of this connection. It never faults.
+            /// </summary>
+            public volatile Task ReceiveTask = Task.CompletedTask;
+
+            /// <summary>
+            /// Cancels this connection and releases its resources. Can be called repeatedly.
+            /// </summary>
+            public void CancelAndDispose()
+            {
+                try
+                {
+                    CancellationTokenSource.Cancel();
+                }
+                catch
+                {
+                    // A callback of the token threw. The resources must be released anyway.
+                }
+
+                // The receive task calls this in its finally block and must never fault, so every step is guarded.
+                TryDispose(WebSocket);
+                TryDispose(Stream);
+                TryDispose(Client);
+            }
+
+            private static void TryDispose(IDisposable? disposable)
+            {
+                try
+                {
+                    disposable?.Dispose();
+                }
+                catch
+                {
+                    // Nothing more can be done for a resource that fails to close.
+                }
+            }
         }
     }
 }

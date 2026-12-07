@@ -9,20 +9,24 @@ namespace Jung.SimpleWebSocket.Contracts;
 /// <summary>
 /// Represents A simple WebSocket client.
 /// </summary>
-public interface IWebSocketClient : IDisposable
+/// <remarks>
+/// <see cref="IDisposable.Dispose"/> releases the connection without waiting for the peer. <see cref="IAsyncDisposable.DisposeAsync"/> first
+/// closes the connection gracefully (see <see cref="DisconnectAsync"/>), so prefer <c>await using</c> where possible.
+/// </remarks>
+public interface IWebSocketClient : IDisposable, IAsyncDisposable
 {
     /// <summary>
-    /// Gets the local ip address of the WebSocket server.
+    /// Gets the host name or IP address of the WebSocket server the client connects to.
     /// </summary>
-    string HostName { get; }
+    string Host { get; }
 
     /// <summary>
-    /// Gets the port of the WebSocket server.
+    /// Gets the port of the WebSocket server the client connects to.
     /// </summary>
     int Port { get; }
 
     /// <summary>
-    /// Gets the request path of the WebSocket server.
+    /// Gets the request path (the resource of the HTTP upgrade request) the client connects to.
     /// </summary>
     string RequestPath { get; }
 
@@ -34,17 +38,22 @@ public interface IWebSocketClient : IDisposable
     /// <summary>
     /// Event that is raised when a message is received from a client.
     /// </summary>
-    event MessageReceivedEventHandler? MessageReceived;
+    event EventHandler<MessageReceivedArgs>? MessageReceived;
 
     /// <summary>
     /// Event that is raised when a binary message is received from a client.
     /// </summary>
-    event BinaryMessageReceivedEventHandler? BinaryMessageReceived;
+    event EventHandler<BinaryMessageReceivedArgs>? BinaryMessageReceived;
+
+    /// <summary>
+    /// Event that is raised when a binary message was streamed to disk.
+    /// </summary>
+    event EventHandler<BinaryMessageSavedArgs>? BinaryMessageSaved;
 
     /// <summary>
     /// Event that is raised when a client is disconnected.
     /// </summary>
-    event DisconnectedEventHandler? Disconnected;
+    event EventHandler<DisconnectedArgs>? Disconnected;
 
     /// <summary>
     /// Occurs before an upgrade request is sent, allowing the request to be inspected or modified asynchronously.
@@ -56,25 +65,45 @@ public interface IWebSocketClient : IDisposable
     event AsyncEventHandler<SendingUpgradeRequestArgs>? SendingUpgradeRequestAsync;
 
     /// <summary>
-    /// Sends a message to all connected clients asynchronously.
+    /// Sends a text message to the connected WebSocket server.
     /// </summary>
     /// <param name="message">The message to send.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous operation.</returns>
-    Task SendMessageAsync(string message, CancellationToken? cancellationToken = null);
+    Task SendTextMessageAsync(string message, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Starts the WebSocket server asynchronously.
+    /// Sends binary data to the connected WebSocket server.
+    /// </summary>
+    /// <param name="data">The binary payload to send.</param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    /// <returns>A task representing the asynchronous send operation.</returns>
+    Task SendBinaryDataAsync(byte[] data, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends a file as binary data to the connected WebSocket server.
+    /// </summary>
+    /// <param name="filePath">The path to the file to send.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    Task SendFileAsync(string filePath, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Connects to the WebSocket server and performs the upgrade handshake.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous operation.</returns>
-    Task ConnectAsync(CancellationToken? cancellationToken = null);
+    Task ConnectAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Stops the WebSocket server asynchronously.
+    /// Closes the connection to the server asynchronously.
     /// </summary>
+    /// <remarks>
+    /// A server that does not answer the close frame within <see cref="Models.SimpleWebSocketBaseOptions.CloseTimeout"/> is aborted;
+    /// the call then returns normally. A close that the client starts does not raise <see cref="Disconnected"/>.
+    /// </remarks>
     /// <param name="closingStatusDescription">The description why the closing status is initiated.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous operation.</returns>
-    Task DisconnectAsync(string closingStatusDescription = "Closing", CancellationToken? cancellationToken = null);
+    Task DisconnectAsync(string closingStatusDescription = "Closing", CancellationToken cancellationToken = default);
 }
