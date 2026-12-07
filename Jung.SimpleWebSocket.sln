@@ -27,6 +27,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LargeFileTransferServerExam
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LargeFileTransferClientExample", "examples\LargeFileTransferClientExample\LargeFileTransferClientExample.csproj", "{EF53AD81-0A83-480B-B9EE-C29FE85FA803}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TlsServerExample", "examples\TlsServerExample\TlsServerExample.csproj", "{9BE9B178-1E49-41D1-983D-98FB77914904}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TlsClientExample", "examples\TlsClientExample\TlsClientExample.csproj", "{EF8C2FF1-A27E-4CA1-A6C2-B9AE6C8FB8E1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -69,6 +73,14 @@ Global
 		{EF53AD81-0A83-480B-B9EE-C29FE85FA803}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{EF53AD81-0A83-480B-B9EE-C29FE85FA803}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{EF53AD81-0A83-480B-B9EE-C29FE85FA803}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9BE9B178-1E49-41D1-983D-98FB77914904}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9BE9B178-1E49-41D1-983D-98FB77914904}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9BE9B178-1E49-41D1-983D-98FB77914904}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9BE9B178-1E49-41D1-983D-98FB77914904}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EF8C2FF1-A27E-4CA1-A6C2-B9AE6C8FB8E1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EF8C2FF1-A27E-4CA1-A6C2-B9AE6C8FB8E1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EF8C2FF1-A27E-4CA1-A6C2-B9AE6C8FB8E1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EF8C2FF1-A27E-4CA1-A6C2-B9AE6C8FB8E1}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -83,6 +95,8 @@ Global
 		{C79EBA14-EFA6-424D-9C6E-609C98994473} = {0487DC39-481D-4828-81A5-58CF9BCA2E98}
 		{2B0F13DA-D623-43B6-9C75-396F6963317F} = {0487DC39-481D-4828-81A5-58CF9BCA2E98}
 		{EF53AD81-0A83-480B-B9EE-C29FE85FA803} = {0487DC39-481D-4828-81A5-58CF9BCA2E98}
+		{9BE9B178-1E49-41D1-983D-98FB77914904} = {0487DC39-481D-4828-81A5-58CF9BCA2E98}
+		{EF8C2FF1-A27E-4CA1-A6C2-B9AE6C8FB8E1} = {0487DC39-481D-4828-81A5-58CF9BCA2E98}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {5F0E3FEC-7DDE-4E02-941B-CEF2DE33DB1C}

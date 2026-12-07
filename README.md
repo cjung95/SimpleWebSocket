@@ -27,12 +27,41 @@ The `examples/` directory contains small sample projects demonstrating how to co
 
 ### Examples overview
 
-The `examples/` folder contains four small projects demonstrating common usage patterns:
+The `examples/` folder contains small projects demonstrating common usage patterns:
 
 1. `BasicClientExample` — Minimal client demonstrating how to connect to a server and send/receive text messages.
 2. `BasicServerExample` — Minimal server demonstrating how to accept WebSocket connections and handle simple messages.
 3. `BasicUserHandlingClientExample` — Client example that sends a username on connect and handles acceptance or rejection responses.
 4. `BasicUserHandlingServerExample` — Server example that uses the username of the client as its client id. A second client with the same username is rejected with `409 Conflict`.
+5. `TlsServerExample` and `TlsClientExample` — A secure (`wss://`) echo server and a client that pins its certificate. The server uses a PFX file (`--pfx`, `--password`) or creates a self-signed `localhost` certificate and writes its public part to `%TEMP%/simplewebsocket-tls-example.cer`; the client reads that file (or `--cer`).
+
+### TLS (wss://)
+
+Set the server option `Tls` to serve `wss://`. Every connection is then secured with TLS before the HTTP request is read; a client that fails the TLS handshake is disconnected. The TLS handshake and the WebSocket upgrade together must finish within `HandshakeTimeout`.
+
+```csharp
+var serverOptions = new SimpleWebSocketServerOptions
+{
+    Port = 8443,
+    Tls = new SslServerAuthenticationOptions { ServerCertificate = certificate }
+};
+```
+
+On the client, set `Tls` to `new SslClientAuthenticationOptions()` to validate the server certificate with the operating system, or use `SimpleWebSocketClientOptions.FromUri("wss://example.com:8443/chat")`, which sets host, port, request path and default TLS options (`ws://` addresses leave `Tls` empty). `TargetHost` defaults to the host you connect to, and your options object is not changed.
+
+To trust a self-signed certificate, pin it with a `RemoteCertificateValidationCallback` that compares the certificate (for example its SHA-256 hash) with the one you know. Do not return `true` for every certificate; that switches the protection off.
+
+```csharp
+var clientOptions = SimpleWebSocketClientOptions.FromUri("wss://localhost:8443/");
+clientOptions.Tls!.RemoteCertificateValidationCallback = (sender, certificate, chain, errors) =>
+    certificate != null
+    && (errors & SslPolicyErrors.RemoteCertificateNameMismatch) == 0
+    && new X509Certificate2(certificate).GetCertHash(HashAlgorithmName.SHA256).SequenceEqual(pinnedHash);
+```
+
+For mutual TLS, set `ClientCertificateRequired` and a validation callback on the server and `ClientCertificates` on the client. The client certificate is available as `WebSocketServerClient.RemoteCertificate` in `ClientUpgradeRequestReceivedAsync`.
+
+With `Tls` set, a connection over `MaxConnections` is closed without an answer instead of receiving `503`, because a TLS client cannot read a plain HTTP response and a TLS handshake would cost CPU while the server is overloaded. The `TlsServerExample` and `TlsClientExample` projects show a complete setup.
 
 ### Logging Configuration
 

@@ -188,9 +188,11 @@ Done: `NetworkStreamWrapper` became `StreamWrapper(Stream)`, `TlsStreamWrapper` 
 
 ---
 
-## [ ] Session 8b: TLS examples and docs. Size: small
+## [x] Session 8b: TLS examples and docs. Size: small
 
 **Start prompt:** "Execute Session 8b of docs/production-readiness-plan.md."
+
+Done: `examples/TlsServerExample` and `examples/TlsClientExample` (added to the .sln), a "TLS (wss://)" section in both READMEs, and a TLS paragraph in CLAUDE.md.
 
 1. New example projects `TlsServerExample` (PFX from `--pfx`/`--password`, or a self-signed `localhost` certificate whose public part is written to `%TEMP%/simplewebsocket-tls-example.cer`; echo server on 8443) and `TlsClientExample` (`FromUri("wss://localhost:8443/")`, pins the certificate from the `.cer` file or `--cer`; never accepts everything). Add both to the .sln.
 2. A short "TLS (wss://)" section in **both** READMEs (server option, client option and `FromUri`, pinning, `MaxConnections` with TLS).
@@ -216,6 +218,11 @@ Done: `NetworkStreamWrapper` became `StreamWrapper(Stream)`, `TlsStreamWrapper` 
 1. Run the Autobahn TestSuite (Docker `crossbario/autobahn-testsuite`) in fuzzingclient mode against the server and in fuzzingserver mode against the client. Fix or document any failures.
 2. Cross-check against other implementations: `System.Net.WebSockets.ClientWebSocket` → our server and our client → Kestrel/ASP.NET Core WebSocket server. Add these as unit or integration tests. Do a manual browser check (a small HTML page) over ws and wss.
 3. Soak test: an integration procedure with N clients × M minutes. Check that the handle, memory and temp folder counts stay flat.
+   Also cover the disconnect race seen in Session 8b, and fix it if it is a library bug:
+   - Over `wss://` and `ws://`, a client connects, sends a text message to an echo server and calls `DisconnectAsync` straight away (delays of 0, 5 and 50 ms; at least 60 rounds each). Every round must finish well within `CloseTimeout`, and `DisconnectAsync` must not throw.
+   - Once, a client threw `WebSocketClientException("Error closing WebSocket")` with inner `Aborted` from `DisconnectAsync` over TLS, although the server logged a clean close. It was not reproduced with 3 s of idle time. Suspects: the receive loop's `finally` (`connection.CancelAndDispose`) cancels the linked token while `CloseAsync` is still awaiting the close reply.
+   - A scratch loop of this kind (180 rounds, echo handler with try/catch) did not finish within 2 minutes, which hints at a close that waits for `CloseTimeout` (5 s) per round. Measure the time per round to find out.
+   - The server's echo handler must catch exceptions, because the client may already be closed when the answer is sent.
 4. CI: add a `dotnet pack` step and upload the package as an artifact. Publish to NuGet only on tags.
 5. Change `3.0.0-SNAPSHOT` to `3.0.0` only when actually releasing.
 
