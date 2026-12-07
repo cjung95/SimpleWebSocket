@@ -13,7 +13,7 @@ namespace TlsServerExample
     internal class Program
     {
         /// <summary>
-        /// An example of a secure (wss://) echo server using the Jung.SimpleWebSocket library.
+        /// An example of a secure (wss://) echo server for text and binary messages using the Jung.SimpleWebSocket library.
         /// </summary>
         /// <remarks>
         /// Usage: <c>TlsServerExample [--pfx file.pfx --password secret]</c>.
@@ -63,6 +63,23 @@ namespace TlsServerExample
                         if (server.TryGetClientById(e.ClientId, out var client))
                         {
                             await client.SendTextMessageAsync($"Echo: {e.Message}");
+                        }
+                    }
+                    catch (Exception exception)
+                    {
+                        Console.WriteLine($"Could not answer {e.ClientId}: {exception.Message}");
+                    }
+                };
+
+                // Echo every binary message back to the sender (the default processing mode keeps it in memory as a byte array).
+                server.BinaryMessageReceived += async (s, e) =>
+                {
+                    Console.WriteLine($"Binary message received from {e.ClientId}: {e.Message.Length} bytes");
+                    try
+                    {
+                        if (server.TryGetClientById(e.ClientId, out var client))
+                        {
+                            await client.SendBinaryDataAsync(e.Message);
                         }
                     }
                     catch (Exception exception)

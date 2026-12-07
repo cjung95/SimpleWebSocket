@@ -14,11 +14,11 @@
 <h1>Browser check</h1>
 <p>Connects a browser WebSocket to a Jung.SimpleWebSocket server. Open this file directly (<code>file://</code>) or from any web server.</p>
 <ul>
-  <li><b>ws://</b>: start <code>BasicServerExample</code> and use <code>ws://localhost:8080/</code>. The server only prints what it receives.</li>
+  <li><b>ws://</b>: start <code>BasicServerExample</code> and use <code>ws://localhost:8080/chat</code>. The path must be <code>/chat</code>: the example rejects every other path with <i>403</i>, which the browser only shows as code 1006. The server only prints what it receives.</li>
   <li><b>wss://</b>: start <code>TlsServerExample</code> (echo server) and use <code>wss://localhost:8443/</code>. The self-signed certificate is not trusted by default: open <code>https://localhost:8443/</code> once and accept the warning (the server answers <i>400</i>, which is fine), or import <code>%TEMP%/simplewebsocket-tls-example.cer</code>.</li>
 </ul>
 <p>
-  <input id="url" type="text" value="ws://localhost:8080/">
+  <input id="url" type="text" value="ws://localhost:8080/chat">
   <button id="connect">Connect</button>
   <button id="close" disabled>Close</button>
 </p>
