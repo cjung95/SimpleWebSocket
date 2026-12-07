@@ -299,7 +299,8 @@ namespace Jung.SimpleWebSocket.UnitTests
         [Test]
         public void ConnectAsync_TimeoutElapsed_ThrowsConnectionException()
         {
-            // A zero timeout expires before the connect can finish, whatever the network looks like.
+            // A zero timeout times out at once, before any connect attempt. Without that rule a refused loopback connection (nothing listens
+            // on port 1) can fail first on Linux and be reported as a socket error.
             using var client = CreateClient(1, o => o.ConnectTimeout = TimeSpan.Zero);
 
             var exception = Assert.ThrowsAsync<WebSocketConnectionException>(async () => await client.ConnectAsync());
