@@ -133,6 +133,15 @@ namespace Jung.SimpleWebSocket
                 AbortQuietly(webSocket);
                 return false;
             }
+            catch (Exception exception) when (CloseHandshakeWasCompleted(webSocket))
+            {
+                // The close frame of the peer was received by the receive loop (CloseAsync waits for it too), and the loop then ended and
+                // released the connection before CloseAsync could look at the result: it canceled the connection token (our token is linked to it)
+                // or disposed the WebSocket ("Aborted" with an ObjectDisposedException inside). The close handshake is complete anyway.
+                // This has to be checked before the cancellation below, because the token of the connection is among the cancellation sources.
+                _logger?.LogDebug(exception, "The connection was released while the close was ending. The close handshake had completed.");
+                return true;
+            }
             catch when (cancellationToken.IsCancellationRequested)
             {
                 // A canceled close leaves the connection half closed. Nobody is going to finish it.
@@ -140,6 +149,12 @@ namespace Jung.SimpleWebSocket
                 throw;
             }
         }
+
+        /// <summary>
+        /// Tells whether the peer answered the close handshake and the WebSocket is already finished (closed or aborted/disposed afterwards).
+        /// </summary>
+        private static bool CloseHandshakeWasCompleted(IWebSocket webSocket)
+            => webSocket.CloseStatus != null && webSocket.State is WebSocketState.Closed or WebSocketState.Aborted;
 
         /// <summary>
         /// Finds the first <see cref="WebSocketException"/> in an exception and its inner exceptions, including those of an aggregate exception.
@@ -315,7 +330,8 @@ namespace Jung.SimpleWebSocket
 
             try
             {
-                while (webSocket.State == WebSocketState.Open)
+                // A local close that is in flight (CloseSent) is not the end: the reply of the peer, and messages it sent before, still arrive.
+                while (webSocket.State is WebSocketState.Open or WebSocketState.CloseSent)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
