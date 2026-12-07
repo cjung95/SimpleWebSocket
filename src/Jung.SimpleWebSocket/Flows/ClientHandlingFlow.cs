@@ -4,6 +4,7 @@
 using Jung.SimpleWebSocket.Contracts;
 using Jung.SimpleWebSocket.Delegates;
 using Jung.SimpleWebSocket.Exceptions;
+using Jung.SimpleWebSocket.Helpers;
 using Jung.SimpleWebSocket.Models;
 using Jung.SimpleWebSocket.Models.EventArguments;
 using Jung.SimpleWebSocket.Utility;
@@ -65,12 +66,20 @@ namespace Jung.SimpleWebSocket.Flows
         /// </summary>
         internal async Task LoadRequestContext()
         {
-            var stream = Client.ClientConnection!.GetStream();
+            INetworkStream stream = Client.ClientConnection!.GetStream();
             _upgradeHandler = new WebSocketUpgradeHandler(stream);
             try
             {
                 await WebSocketUpgradeHandler.RunWithHandshakeTimeoutAsync(options.HandshakeTimeout, _cancellationToken, async token =>
                 {
+                    if (options.Tls != null)
+                    {
+                        // TLS first, within the same handshake timeout. Everything after it (also the error answers) goes through the secured stream.
+                        stream = await TlsHelper.AuthenticateAsServerAsync(stream, options.Tls, token).ConfigureAwait(false);
+                        Client.UseTlsStream(stream);
+                        _upgradeHandler = new WebSocketUpgradeHandler(stream);
+                    }
+
                     Request = await _upgradeHandler.AwaitContextAsync(options.MaxHandshakeHeaderBytes, token).ConfigureAwait(false);
                 }).ConfigureAwait(false);
             }

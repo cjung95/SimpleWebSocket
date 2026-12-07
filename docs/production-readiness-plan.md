@@ -180,15 +180,21 @@ Temp files, in [StreamBinaryToFileProcessor.cs](src/Jung.SimpleWebSocket/Message
 
 ---
 
-## [ ] Session 8: TLS (`wss://`). Size: large
+## [x] Session 8a: TLS library and tests. Size: large
 
-**Start prompt:** "Execute Session 8 of docs/production-readiness-plan.md."
+**Start prompt:** "Execute Session 8a of docs/production-readiness-plan.md."
 
-1. The stream abstraction must support wrapping in `SslStream` before the handshake. Extend `INetworkStream`/`NetworkStreamWrapper` with a stream wrapper, or work with `Stream` plus the `PrefixedStream` from Session 2. `DataAvailable` should no longer be needed after Session 2.
-2. Server: a `SslServerAuthenticationOptions? Tls` option, with certificate, allowed protocols and an optional client certificate. When set, run `AuthenticateAsServerAsync` inside the handshake timeout, before reading the request.
-3. Client: a `UseTls` option, or accept `wss://` URIs, with `SslClientAuthenticationOptions` (TargetHost defaults to Host, plus a custom validation callback). Optionally add a `Uri`-based client options constructor (`ws://`/`wss://` with host, port, path and query).
-4. Tests: a self-signed certificate created in the test (`CertificateRequest`); a full wss round trip; a wrong certificate is rejected; a TLS handshake timeout.
-5. New example projects `TlsServerExample`/`TlsClientExample`, or a TLS flag in the basic examples.
+Done: `NetworkStreamWrapper` became `StreamWrapper(Stream)`, `TlsStreamWrapper` and `Helpers/TlsHelper` run the TLS handshake inside `HandshakeTimeout` before the HTTP reader. Server option `Tls` (`SslServerAuthenticationOptions?`), `WebSocketServerClient.RemoteCertificate`, no 503 with TLS over `MaxConnections` (the connection is closed). Client option `Tls` (`SslClientAuthenticationOptions?`, copied, `TargetHost` defaults to `Host`) and `SimpleWebSocketClientOptions.FromUri`. Tests in `TlsTests.cs` with `TestCertificates.cs`.
+
+---
+
+## [ ] Session 8b: TLS examples and docs. Size: small
+
+**Start prompt:** "Execute Session 8b of docs/production-readiness-plan.md."
+
+1. New example projects `TlsServerExample` (PFX from `--pfx`/`--password`, or a self-signed `localhost` certificate whose public part is written to `%TEMP%/simplewebsocket-tls-example.cer`; echo server on 8443) and `TlsClientExample` (`FromUri("wss://localhost:8443/")`, pins the certificate from the `.cer` file or `--cer`; never accepts everything). Add both to the .sln.
+2. A short "TLS (wss://)" section in **both** READMEs (server option, client option and `FromUri`, pinning, `MaxConnections` with TLS).
+3. CLAUDE.md: where the TLS wrap happens (inside `HandshakeTimeout`, before the HTTP reader), `StreamWrapper`, `TlsHelper`.
 
 ---
 

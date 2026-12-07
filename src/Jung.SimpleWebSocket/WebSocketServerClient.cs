@@ -3,6 +3,7 @@
 
 using Jung.SimpleWebSocket.Contracts;
 using Jung.SimpleWebSocket.Models;
+using Jung.SimpleWebSocket.Wrappers;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Net;
@@ -33,6 +34,26 @@ namespace Jung.SimpleWebSocket
         /// Gets the connection of the WebSocket client.
         /// </summary>
         internal ITcpClient? ClientConnection { get; private set; }
+
+        /// <summary>
+        /// Gets the stream of the connection when it is secured with TLS. It is released together with the connection.
+        /// </summary>
+        private INetworkStream? _tlsStream;
+
+        /// <summary>
+        /// Gets the certificate the client presented during the TLS handshake. <c>null</c> if the server does not use TLS or the client
+        /// did not present a certificate (see <see cref="SimpleWebSocketServerOptions.Tls"/>).
+        /// </summary>
+        public System.Security.Cryptography.X509Certificates.X509Certificate? RemoteCertificate => (_tlsStream as TlsStreamWrapper)?.RemoteCertificate;
+
+        /// <summary>
+        /// Remembers the TLS stream of the connection, so it is disposed with the client.
+        /// </summary>
+        /// <param name="stream">The secured stream.</param>
+        internal void UseTlsStream(INetworkStream stream)
+        {
+            _tlsStream = stream;
+        }
 
         /// <summary>
         /// Gets the timestamp when the WebSocket client was last seen.
@@ -145,6 +166,15 @@ namespace Jung.SimpleWebSocket
 
             if (disposing)
             {
+                try
+                {
+                    _tlsStream?.Dispose();
+                }
+                catch
+                {
+                    // Ignore exceptions during disposal
+                }
+
                 try
                 {
                     ClientConnection?.Dispose();

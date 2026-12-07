@@ -105,7 +105,8 @@ namespace Jung.SimpleWebSocket.UnitTests
             for (var i = 0; i < 10; i++)
             {
                 // The server closes the connection, the client reconnects at once from its Disconnected event.
-                await WaitUntilAsync(() => server.ClientCount == 1);
+                // ClientConnected is queued after the client is counted, so wait for the one of this connection too.
+                await WaitUntilAsync(() => server.ClientCount == 1 && serverClients.Count == i + 1);
                 await server.CloseClientConnectionAsync(server.GetClientById(serverClients.Last()));
                 Assert.That(await reconnected.WaitAsync(_wait), Is.True, $"reconnect {i}");
 

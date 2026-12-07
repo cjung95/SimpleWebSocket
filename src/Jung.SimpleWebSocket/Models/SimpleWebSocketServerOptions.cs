@@ -1,5 +1,6 @@
 ﻿using Jung.SimpleWebSocket.Contracts;
 using System.Net;
+using System.Net.Security;
 
 namespace Jung.SimpleWebSocket.Models
 {
@@ -83,5 +84,26 @@ namespace Jung.SimpleWebSocket.Models
         /// </para>
         /// </remarks>
         public IList<string> AllowedOrigins { get; set; } = [];
+
+        /// <summary>
+        /// The TLS settings of the server. Default <c>null</c>, which serves plain <c>ws://</c>. When set, every connection is secured with
+        /// TLS (<c>wss://</c>) before the HTTP request is read.
+        /// </summary>
+        /// <remarks>
+        /// At least <see cref="SslServerAuthenticationOptions.ServerCertificate"/> (or a selection callback) is required. The TLS handshake runs within
+        /// <see cref="SimpleWebSocketBaseOptions.HandshakeTimeout"/>, together with the HTTP upgrade. A client that fails it is disconnected.
+        /// For mutual TLS set <see cref="SslServerAuthenticationOptions.ClientCertificateRequired"/> and a
+        /// <see cref="SslServerAuthenticationOptions.RemoteCertificateValidationCallback"/>; the client certificate is then available as
+        /// <see cref="WebSocketServerClient.RemoteCertificate"/> in the upgrade event.
+        /// Allowed protocols default to the choice of the operating system.
+        /// <code>
+        /// options.Tls = new SslServerAuthenticationOptions { ServerCertificate = certificate };
+        /// </code>
+        /// <para>
+        /// With TLS enabled, a connection over <see cref="MaxConnections"/> is closed without an answer, because a plain <c>503</c> can not be read
+        /// by a TLS client and a TLS handshake would cost CPU while the server is overloaded.
+        /// </para>
+        /// </remarks>
+        public SslServerAuthenticationOptions? Tls { get; set; }
     }
 }

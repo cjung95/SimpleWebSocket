@@ -340,7 +340,15 @@ namespace Jung.SimpleWebSocket
             {
                 Interlocked.Decrement(ref _connectionCount);
                 _logger?.LogDebug("Connection from {endpoint} rejected, the limit of {maxConnections} connections is reached", tcpClient.RemoteEndPoint, maxConnections);
-                _ = ClientHandlingFlow.RejectConnectionLimitAsync(tcpClient, _logger, cancellationToken);
+                if (_options.Tls != null)
+                {
+                    // A plain 503 can not be read by a TLS client, and a handshake costs CPU while overloaded. Just close.
+                    tcpClient.Dispose();
+                }
+                else
+                {
+                    _ = ClientHandlingFlow.RejectConnectionLimitAsync(tcpClient, _logger, cancellationToken);
+                }
                 return;
             }
 

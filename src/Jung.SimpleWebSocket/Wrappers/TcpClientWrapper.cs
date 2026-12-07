@@ -34,7 +34,7 @@ namespace Jung.SimpleWebSocket.Wrappers
         public new INetworkStream GetStream()
         {
             var stream = base.GetStream();
-            return new NetworkStreamWrapper(stream);
+            return new StreamWrapper(stream);
         }
     }
 }

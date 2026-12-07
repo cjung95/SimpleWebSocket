@@ -4,6 +4,7 @@
 using Jung.SimpleWebSocket.Contracts;
 using Jung.SimpleWebSocket.Delegates;
 using Jung.SimpleWebSocket.Exceptions;
+using Jung.SimpleWebSocket.Helpers;
 using Jung.SimpleWebSocket.Models;
 using Jung.SimpleWebSocket.Models.EventArguments;
 using Jung.SimpleWebSocket.Models.Messages;
@@ -328,8 +329,15 @@ namespace Jung.SimpleWebSocket
         private async Task HandleWebSocketInitiation(ClientConnection connection, CancellationToken cancellationToken)
         {
             // Upgrade the connection to a WebSocket
-            var stream = connection.Client.GetStream();
+            INetworkStream stream = connection.Client.GetStream();
             connection.Stream = stream;
+            if (_clientOptions.Tls != null)
+            {
+                var tlsOptions = TlsHelper.CreateClientOptions(_clientOptions.Tls, Host);
+                stream = await TlsHelper.AuthenticateAsClientAsync(stream, tlsOptions, cancellationToken).ConfigureAwait(false);
+                // Disposing the TLS stream also closes the network stream below it.
+                connection.Stream = stream;
+            }
             var socketWrapper = new WebSocketUpgradeHandler(stream);
 
             var requestContext = WebContext.CreateRequest(Host, Port, RequestPath);
